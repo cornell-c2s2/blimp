@@ -5,7 +5,7 @@
 // (including physical register specifiers), forwards CSR operations and
 // exceptions to the CSR file, and buffers stores: speculative stores in
 // a store queue, and committed stores in a completed store buffer that
-// retires them to memory (see STORE_QUEUE_DESIGN.md)
+// retires them to memory
 
 `ifndef HW_WRITEBACK_WRITEBACKCOMMITUNITVARIANTS_WRITEBACKCOMMITUNITL5_V
 `define HW_WRITEBACK_WRITEBACKCOMMITUNITVARIANTS_WRITEBACKCOMMITUNITL5_V
@@ -15,6 +15,7 @@
 `include "hw/writeback_commit/ROB.v"
 `include "hw/writeback_commit/StoreQueue.v"
 `include "hw/writeback_commit/CompletedStoreBuffer.v"
+`include "hw/util/SeqAge.v"
 `include "hw/util/SeqArb.v"
 `include "intf/CompleteNotif.v"
 `include "intf/CommitNotif.v"
@@ -67,6 +68,7 @@ module WritebackCommitUnitL5 #(
   //----------------------------------------------------------------------
 
   SquashNotif.sub   squash,
+  SquashNotif.pub   branch_squash,
 
   //----------------------------------------------------------------------
   // Store Queue (allocate, fill, search)
@@ -108,6 +110,7 @@ module WritebackCommitUnitL5 #(
   logic                 [31:0] Ex_csr_wdata [p_num_pipes-1:0];
   logic                        Ex_exc_val   [p_num_pipes-1:0];
   logic                  [4:0] Ex_exc_cause [p_num_pipes-1:0];
+  logic                 [31:0] Ex_exc_tval  [p_num_pipes-1:0];
 
   genvar i;
   generate
@@ -125,9 +128,29 @@ module WritebackCommitUnitL5 #(
       assign Ex_csr_wdata[i] = Ex[i].csr_wdata;
       assign Ex_exc_val[i]   = Ex[i].exc_val;
       assign Ex_exc_cause[i] = Ex[i].exc_cause;
+      assign Ex_exc_tval[i] = Ex[i].exc_tval;
       assign Ex[i].rdy     = Ex_rdy[i];
     end
   endgenerate
+
+  logic Ex_redirect [p_num_pipes-1:0];
+  logic [31:0] Ex_redirect_target [p_num_pipes-1:0];
+  logic Ex_redirect_sel;
+  logic [31:0] Ex_redirect_target_sel;
+  for( genvar b = 0; b < p_num_pipes; b = b + 1 ) begin: REDIRECT_INPUT
+    assign Ex_redirect[b] = Ex[b].redirect;
+    assign Ex_redirect_target[b] = Ex[b].redirect_target;
+  end
+  always_comb begin
+    Ex_redirect_sel = 1'b0;
+    Ex_redirect_target_sel = '0;
+    for( int b = 0; b < p_num_pipes; b = b + 1 ) begin
+      if( Ex_gnt[b] ) begin
+        Ex_redirect_sel = Ex_redirect[b];
+        Ex_redirect_target_sel = Ex_redirect_target[b];
+      end
+    end
+  end
 
   logic  Ex_gnt [p_num_pipes-1:0];
 
@@ -161,6 +184,7 @@ module WritebackCommitUnitL5 #(
   logic                 [31:0] Ex_csr_wdata_masked [p_num_pipes-1:0];
   logic                        Ex_exc_val_masked   [p_num_pipes-1:0];
   logic                  [4:0] Ex_exc_cause_masked [p_num_pipes-1:0];
+  logic                 [31:0] Ex_exc_tval_masked [p_num_pipes-1:0];
 
   generate
     for( i = 0; i < p_num_pipes; i = i + 1 ) begin: MASK
@@ -177,6 +201,7 @@ module WritebackCommitUnitL5 #(
       assign Ex_csr_wdata_masked[i] = Ex_csr_wdata[i] & {32{Ex_gnt[i]}};
       assign Ex_exc_val_masked[i]   = Ex_exc_val[i]   & Ex_gnt[i];
       assign Ex_exc_cause_masked[i] = Ex_exc_cause[i] & {5{Ex_gnt[i]}};
+      assign Ex_exc_tval_masked[i] = Ex_exc_tval[i] & {32{Ex_gnt[i]}};
     end
   endgenerate
 
@@ -193,6 +218,7 @@ module WritebackCommitUnitL5 #(
   logic                 [31:0] Ex_csr_wdata_sel;
   logic                        Ex_exc_val_sel;
   logic                  [4:0] Ex_exc_cause_sel;
+  logic                 [31:0] Ex_exc_tval_sel;
 
 `ifndef SYNTHESIS
   assign Ex_pc_sel      = Ex_pc_masked.or();
@@ -208,6 +234,7 @@ module WritebackCommitUnitL5 #(
   assign Ex_csr_wdata_sel = Ex_csr_wdata_masked.or();
   assign Ex_exc_val_sel   = Ex_exc_val_masked.or();
   assign Ex_exc_cause_sel = Ex_exc_cause_masked.or();
+  assign Ex_exc_tval_sel = Ex_exc_tval_masked.or();
 `else
   always_comb begin
     Ex_pc_sel      = '0;
@@ -223,6 +250,7 @@ module WritebackCommitUnitL5 #(
     Ex_csr_wdata_sel = '0;
     Ex_exc_val_sel   = '0;
     Ex_exc_cause_sel = '0;
+    Ex_exc_tval_sel = '0;
     
     for (int i = 0; i < p_num_pipes; i = i + 1) begin
       Ex_pc_sel      = Ex_pc_sel      | Ex_pc_masked[i];
@@ -238,6 +266,7 @@ module WritebackCommitUnitL5 #(
       Ex_csr_wdata_sel = Ex_csr_wdata_sel | Ex_csr_wdata_masked[i];
       Ex_exc_val_sel   = Ex_exc_val_sel   | Ex_exc_val_masked[i];
       Ex_exc_cause_sel = Ex_exc_cause_sel | Ex_exc_cause_masked[i];
+      Ex_exc_tval_sel = Ex_exc_tval_sel | Ex_exc_tval_masked[i];
     end
   end
 `endif // SYNTHESIS
@@ -250,6 +279,24 @@ module WritebackCommitUnitL5 #(
   endgenerate
   
   //----------------------------------------------------------------------
+  // Squash
+  //----------------------------------------------------------------------
+  // A squash only affects registers: an instruction arriving in the squash
+  // cycle that is younger than the squash is not latched into X_reg, and
+  // younger ROB entries (including one inserted this cycle) are cleared at
+  // the clock edge. complete is not gated, as it would form a
+  // combinational loop through decode's squash request
+
+  SeqAge seq_age (
+    .clk    (clk),
+    .rst    (rst),
+    .commit (local_commit)
+  );
+
+  logic Ex_squashed;
+  assign Ex_squashed = squash.val & seq_age.is_older( squash.seq_num, Ex_seq_num_sel );
+
+  //----------------------------------------------------------------------
   // Pipeline registers for X interface
   //----------------------------------------------------------------------
 
@@ -261,11 +308,15 @@ module WritebackCommitUnitL5 #(
     logic                 [31:0] wdata;
     logic                        wen;
     logic [p_phys_addr_bits-1:0] ppreg;
+    logic [p_phys_addr_bits-1:0] preg;
+    logic                        redirect;
+    logic                 [31:0] redirect_target;
     logic                  [2:0] csr_cmd;
     logic                 [11:0] csr_addr;
     logic                 [31:0] csr_wdata;
     logic                        exc_val;
     logic                  [4:0] exc_cause;
+    logic                 [31:0] exc_tval;
   } X_input;
 
   X_input X_reg;
@@ -281,18 +332,22 @@ module WritebackCommitUnitL5 #(
         wdata: '0, 
         wen: 1'b0,
         ppreg: '0,
+        preg: '0,
+        redirect: 1'b0,
+        redirect_target: '0,
         csr_cmd: '0,
         csr_addr: '0,
         csr_wdata: '0,
         exc_val: 1'b0,
-        exc_cause: '0
+        exc_cause: '0,
+        exc_tval:  '0
       };
     else
       X_reg <= X_reg_next;
   end
 
   always_comb begin
-    if ( Ex_val_sel )
+    if ( Ex_val_sel & !Ex_squashed )
       X_reg_next = '{
         val:     1'b1,
         pc:      Ex_pc_sel,
@@ -301,11 +356,15 @@ module WritebackCommitUnitL5 #(
         wdata:   Ex_wdata_sel,
         wen:     Ex_wen_sel,
         ppreg:   Ex_ppreg_sel,
+        preg:    Ex_preg_sel,
+        redirect: Ex_redirect_sel,
+        redirect_target: Ex_redirect_target_sel,
         csr_cmd:   Ex_csr_cmd_sel,
         csr_addr:  Ex_csr_addr_sel,
         csr_wdata: Ex_csr_wdata_sel,
         exc_val:   Ex_exc_val_sel,
-        exc_cause: Ex_exc_cause_sel
+        exc_cause: Ex_exc_cause_sel,
+        exc_tval:  Ex_exc_tval_sel
       };
     else
       X_reg_next = '{ 
@@ -316,11 +375,15 @@ module WritebackCommitUnitL5 #(
         wdata: '0, 
         wen: 1'b0,
         ppreg: '0,
+        preg: '0,
+        redirect: 1'b0,
+        redirect_target: '0,
         csr_cmd: '0,
         csr_addr: '0,
         csr_wdata: '0,
         exc_val: 1'b0,
-        exc_cause: '0
+        exc_cause: '0,
+        exc_tval:  '0
       };
   end
 
@@ -328,7 +391,7 @@ module WritebackCommitUnitL5 #(
   assign complete.seq_num = Ex_seq_num_sel;
   assign complete.waddr   = Ex_waddr_sel;
   assign complete.wdata   = Ex_wdata_sel;
-  assign complete.wen     = ( Ex_waddr_sel == '0 ) ? 0 : Ex_wen_sel;
+  assign complete.wen     = (Ex_waddr_sel != 0) & Ex_wen_sel & !Ex_exc_val_sel;
   assign complete.preg    = Ex_preg_sel;
 
   //----------------------------------------------------------------------
@@ -341,11 +404,15 @@ module WritebackCommitUnitL5 #(
     logic                 [31:0] wdata;
     logic                        wen;
     logic [p_phys_addr_bits-1:0] ppreg;
+    logic [p_phys_addr_bits-1:0] preg;
+    logic                        redirect;
+    logic                 [31:0] redirect_target;
     logic                  [2:0] csr_cmd;
     logic                 [11:0] csr_addr;
     logic                 [31:0] csr_wdata;
     logic                        exc_val;
     logic                  [4:0] exc_cause;
+    logic                 [31:0] exc_tval;
   } t_rob_msg;
 
   t_rob_msg rob_input, rob_output;
@@ -355,13 +422,26 @@ module WritebackCommitUnitL5 #(
   assign rob_input.wdata   = X_reg.wdata;
   assign rob_input.wen     = ( X_reg.waddr == '0 ) ? 0 : X_reg.wen;
   assign rob_input.ppreg   = X_reg.ppreg;
+  assign rob_input.preg    = X_reg.preg;
+  assign rob_input.redirect = X_reg.redirect;
+  assign rob_input.redirect_target = X_reg.redirect_target;
   assign rob_input.csr_cmd   = X_reg.csr_cmd;
   assign rob_input.csr_addr  = X_reg.csr_addr;
   assign rob_input.csr_wdata = X_reg.csr_wdata;
   assign rob_input.exc_val   = X_reg.exc_val;
   assign rob_input.exc_cause = X_reg.exc_cause;
+  assign rob_input.exc_tval = X_reg.exc_tval;
 
   localparam p_rob_depth = 2 ** p_seq_num_bits;
+
+  // ROB entries are indexed by sequence number
+  logic [p_rob_depth-1:0] rob_clr_mask;
+
+  always_comb begin
+    for( int i = 0; i < p_rob_depth; i = i + 1 )
+      rob_clr_mask[i] = squash.val &
+                        seq_age.is_older( squash.seq_num, p_seq_num_bits'(i) );
+  end
 
   logic                      commit_ok;
   logic                      rob_deq_rdy;
@@ -379,6 +459,8 @@ module WritebackCommitUnitL5 #(
     .deq_msg (rob_output),
     .deq_en  (commit_ok),
     .deq_rdy (rob_deq_rdy),
+
+    .clr_mask (rob_clr_mask),
     .*
   );
 
@@ -386,14 +468,8 @@ module WritebackCommitUnitL5 #(
   // Store Queue and Completed Store Buffer
   //----------------------------------------------------------------------
 
-  generate
-    if( sq.p_sq_idx_bits != $clog2( p_sq_depth ) ) begin: BAD_SQ_IDX_BITS
-      $error( "WritebackCommitUnitL5: StoreQueueIntf p_sq_idx_bits must be $clog2(p_sq_depth)" );
-    end
-  endgenerate
-
-  logic                      sq_deq_en;
   logic                      sq_deq_rdy;
+  logic                      sq_deq_val;
   logic [p_seq_num_bits-1:0] sq_deq_seq_num;
   logic               [31:2] sq_deq_addr;
   logic                [3:0] sq_deq_strb;
@@ -405,18 +481,18 @@ module WritebackCommitUnitL5 #(
   ) store_queue (
     .clk         (clk),
     .rst         (rst),
-    .sq          (sq),
+    .sq_intf     (sq),
     .squash      (squash),
     .commit      (local_commit),
-    .deq_en      (sq_deq_en),
     .deq_rdy     (sq_deq_rdy),
+    .deq_val     (sq_deq_val),
     .deq_seq_num (sq_deq_seq_num),
     .deq_addr    (sq_deq_addr),
     .deq_strb    (sq_deq_strb),
     .deq_data    (sq_deq_data)
   );
 
-  logic csb_push_en;
+  logic csb_push_val;
   logic csb_push_rdy;
 
   CompletedStoreBuffer #(
@@ -425,9 +501,9 @@ module WritebackCommitUnitL5 #(
   ) completed_store_buffer (
     .clk       (clk),
     .rst       (rst),
-    .csb       (csb),
+    .csb_intf  (csb),
     .mem       (store_mem),
-    .push_en   (csb_push_en),
+    .push_val  (csb_push_val),
     .push_addr (sq_deq_addr),
     .push_strb (sq_deq_strb),
     .push_data (sq_deq_data),
@@ -437,16 +513,19 @@ module WritebackCommitUnitL5 #(
   //----------------------------------------------------------------------
   // Commit
   //----------------------------------------------------------------------
-  // The ROB head is a store exactly when its sequence number matches the
-  // store queue head's. A store commits only if the completed store
-  // buffer can accept it; an excepting store is dequeued but dropped.
+  // store at ROB head can commit if CSB has space
+  //
+  // The ROB head is compared through rob.deq_ptr, not rob_deq_idx: they
+  // are equal whenever the ROB can dequeue, but rob_deq_idx depends on
+  // the dequeue enable (through the ROB bypass), which would form a
+  // combinational loop with commit_ok
 
   logic head_is_store;
 
-  assign head_is_store = sq_deq_rdy & ( sq_deq_seq_num == rob_deq_idx );
+  assign head_is_store = sq_deq_val & ( sq_deq_seq_num == rob.deq_ptr );
   assign commit_ok     = rob_deq_rdy & ( !head_is_store | csb_push_rdy );
-  assign sq_deq_en     = commit_ok & head_is_store;
-  assign csb_push_en   = sq_deq_en & !rob_output.exc_val;
+  assign sq_deq_rdy    = commit_ok & head_is_store;
+  assign csb_push_val  = sq_deq_rdy & !rob_output.exc_val;
 
   assign commit.val     = commit_ok;
   assign commit.seq_num = rob_deq_idx;
@@ -454,8 +533,13 @@ module WritebackCommitUnitL5 #(
   assign commit.pc    = rob_output.pc;
   assign commit.waddr = rob_output.waddr;
   assign commit.wdata = rob_output.wdata;
-  assign commit.wen   = rob_output.wen;
+  assign commit.wen   = rob_output.wen & !rob_output.exc_val;
   assign commit.ppreg = rob_output.ppreg;
+  assign commit.preg  = rob_output.preg;
+
+  assign branch_squash.val = commit.val & !rob_output.exc_val & rob_output.redirect;
+  assign branch_squash.target = rob_output.redirect_target;
+  assign branch_squash.seq_num = commit.seq_num;
 
   //----------------------------------------------------------------------
   // Commit-time action, applied to the CSR file
@@ -468,6 +552,7 @@ module WritebackCommitUnitL5 #(
   assign csr_notif.wdata     = rob_output.csr_wdata;
   assign csr_notif.exc_val   = rob_output.exc_val;
   assign csr_notif.exc_cause = rob_output.exc_cause;
+  assign csr_notif.tval      = rob_output.exc_tval;
   assign csr_notif.pc        = rob_output.pc;
   assign csr_notif.seq_num   = commit.seq_num;
 
@@ -478,6 +563,7 @@ module WritebackCommitUnitL5 #(
   assign local_commit.wdata   = commit.wdata;
   assign local_commit.wen     = commit.wen;
   assign local_commit.ppreg   = commit.ppreg;
+  assign local_commit.preg    = commit.preg;
 
   //----------------------------------------------------------------------
   // Linetracing

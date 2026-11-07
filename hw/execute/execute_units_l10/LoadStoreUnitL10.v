@@ -64,7 +64,7 @@ module LoadStoreUnitL10 #(
   CommitNotif.sub commit,
 
   //----------------------------------------------------------------------
-  // Memory Interface (reads only)
+  // Memory Interface
   //----------------------------------------------------------------------
 
   MemIntf.client  mem,
@@ -304,8 +304,8 @@ module LoadStoreUnitL10 #(
   genvar l;
   generate
     for( l = 0; l < 4; l = l + 1 ) begin: FWD_LANE
-      assign fwd_data[8*l +: 8] = ( sq.search_hit[l] ) ? sq.search_data[8*l +: 8]
-                                                       : csb.search_data[8*l +: 8];
+      assign fwd_data[8*l+7 : 8*l] = ( sq.search_hit[l] ) ? sq.search_data[8*l+7 : 8*l]
+                                                       : csb.search_data[8*l+7 : 8*l];
     end
   endgenerate
 
@@ -430,8 +430,8 @@ module LoadStoreUnitL10 #(
 
   generate
     for( l = 0; l < 4; l = l + 1 ) begin: MERGE_LANE
-      assign merged_data[8*l +: 8] = ( stage2_reg.fwd_mask[l] ) ? stage2_reg.fwd_data[8*l +: 8]
-                                                                : mem.resp_msg.data[8*l +: 8];
+      assign merged_data[8*l+7 : 8*l] = ( stage2_reg.fwd_mask[l] ) ? stage2_reg.fwd_data[8*l+7 : 8*l]
+                                                                : mem.resp_msg.data[8*l+7 : 8*l];
     end
   endgenerate
 
@@ -478,6 +478,9 @@ module LoadStoreUnitL10 #(
   assign W.waddr            = stage2_reg.waddr;
   assign W.seq_num          = stage2_reg.seq_num;
   assign W.preg             = stage2_reg.preg;
+  assign W.redirect = 1'b0;
+  assign W.redirect_target = '0;
+
   assign W.ppreg            = stage2_reg.ppreg;
 
   assign W.csr_cmd          = CSR_CMD_NONE;
@@ -485,6 +488,7 @@ module LoadStoreUnitL10 #(
   assign W.csr_wdata        = 32'b0;
   assign W.exc_val          = 1'b0;
   assign W.exc_cause        = 5'b0;
+  assign W.exc_tval         = 32'b0;
 
   always_comb begin
     case( stage2_reg.uop )
@@ -506,7 +510,9 @@ module LoadStoreUnitL10 #(
                          seq_age.is_older(squash.seq_num, stage2_reg.seq_num));
   assign mem.resp_rdy = stage2_reg.val & stage2_reg.resp &
                         (stage2_killed | W.rdy);
-  assign W.val = stage2_reg.val & !stage2_killed &
+  // W.val only uses the registered kill: an entry squashed this cycle may
+  // still be sent, and the commit unit drops it (see ALUL10)
+  assign W.val = stage2_reg.val & !stage2_reg.killed &
                  (!stage2_reg.resp | mem.resp_val);
   assign stage2_done = W_xfer | (stage2_reg.val & stage2_killed &
                                (!stage2_reg.resp | mem.resp_val));

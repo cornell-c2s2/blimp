@@ -129,6 +129,9 @@ module ALUL6 (
   assign W.seq_num = D_reg.seq_num;
   assign W.waddr   = D_reg.waddr;
   assign W.preg    = D_reg.preg;
+  assign W.redirect = 1'b0;
+  assign W.redirect_target = '0;
+
   assign W.ppreg   = D_reg.ppreg;
 
   assign W.csr_cmd   = CSR_CMD_NONE;

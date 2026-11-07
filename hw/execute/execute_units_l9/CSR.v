@@ -133,6 +133,7 @@ typedef struct packed {
   assign W.csr_wdata = D_reg.op1; // rs1 value or zimm
   assign W.exc_val   = exc_val;
   assign W.exc_cause = exc_cause;
+  assign W.exc_tval  = 32'b0;
 
 //----------------------------------------------------------------------
 // Assign Remaining Signals
@@ -146,6 +147,9 @@ typedef struct packed {
   assign W.seq_num = D_reg.seq_num;
   assign W.waddr   = D_reg.waddr;
   assign W.preg    = D_reg.preg;
+  assign W.redirect = 1'b0;
+  assign W.redirect_target = '0;
+
   assign W.ppreg   = D_reg.ppreg;
 
 //----------------------------------------------------------------------
