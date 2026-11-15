@@ -29,8 +29,8 @@ make coverage_reports            # URG report from the .vdb
 | 4. Random tests, suites, Makefile flow, coverage report, mutation check | done: 8 tests x 3 suites pass for seeds 1-3; 11/11 injected RTL bugs caught; functional coverage 100% (N=36, 64), 88% (N=33, rest unreachable) |
 | 5. README with test explanations and full-core notes | done |
 | Phase 2.1 Survey + design (`tools/rpg/DESIGN.md`) | done: recommend a small custom generator on the existing DPI assembler + in-process ISS |
-| Phase 2.2 BlimpV10 harness + rpg test top | todo |
-| Phase 2.3 Generator prototype (`tools/rpg/blimp_rpg.py`), end-to-end run | todo |
+| Phase 2.2 BlimpV10 harness + rpg test top | done (`hw/top/test/BlimpV10TestHarness.v`, `BlimpV10_test/BlimpV10_rpg_test.v`, registered in tests.cmake) |
+| Phase 2.3 Generator prototype (`tools/rpg/blimp_rpg.py`, `run_rpg.sh`), end-to-end run | done: 300 runs (150 seeds x 2 suites, 6 knob mixes) all match the ISS; negative self-test detects a mismatch |
 | Phase 2.4 Core-level coverage plan and trace-based metrics | todo |
 
 ## Open questions
@@ -50,6 +50,13 @@ make coverage_reports            # URG report from the .vdb
   ControlFlowUnitL6 now need squash/commit ports). Only BlimpV10 builds, and it had no test
   harness, so Phase 2 adds one. Repairing the older tops is an RTL-owner decision.
 
+- BlimpV10 does not compile under VCS: `WritebackCommitUnitL5.v` uses `Ex_gnt` (line 148)
+  before declaring it (line 155). Verilator accepts it. Left for the RTL owner (one-line move);
+  the rpg test is built with the default Verilator flow in `build-vl/`.
+- BlimpV10 drives only the legacy trace fields (pc, waddr, wdata, wen) of InstTraceNotif, not
+  the expanded arch payload (trap, redirect, CSR action) that BlimpV9_csr publishes. The rpg
+  test compares legacy fields by default; `+full_arch` compares everything once V10 drives it.
+
 ## Findings so far
 
 - Mutation check found a real testbench gap: breaking one architectural register's
@@ -58,7 +65,10 @@ make coverage_reports            # URG report from the .vdb
 - Coverage found two more stimulus gaps (ecall with 0 and 1 younger writers),
   closed with scenarios e) and f) in `test_flush_recovery`.
 - No RTL bugs found in RenameTable / ArchitecturalRenameTable at unit level.
+- rpg first batch found a generator bug, not an RTL bug: a branch could land on the jalr of an
+  auipc+jalr pair, so programs jumped through a stale register and never ended. Fixed.
+- No RTL mismatches against the ISS in 300 generated-program runs (legacy trace fields).
 
 ## Next step
 
-Phase 2.2: write `hw/top/test/BlimpV10TestHarness.v` (V9_csr harness with a 3-port memory server) and `BlimpV10_test/BlimpV10_rpg_test.v` (loads `+prog=`, lockstep compare, first-mismatch report). Register in `hw/top/test/tests.cmake`.
+Phase 2.4: `tools/rpg/rpg_coverage.py` (metrics from program + commit trace) and the coverage plan section in DESIGN.md; then a final README for tools/rpg.

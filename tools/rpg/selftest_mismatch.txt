@@ -1,0 +1,10 @@
+# Self-test: must FAIL with a wdata mismatch at retirement 2 (lw x3).
+# The rtl_only_data word is loaded into the RTL memory only.
+asm 00000000 lui x1, 0x00010
+asm 00000004 addi x2, x0, 3
+asm 00000008 lw x3, 0(x1)
+asm 0000000c add x4, x3, x2
+asm 00000010 jal x0, 0x10
+end 00000010
+data 00010000 00000011
+rtl_only_data 00010000 deadbeef

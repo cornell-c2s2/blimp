@@ -2,4 +2,5 @@ __pycache__
 build/
 _build/
 .vscode
-.DS_Store
+.DS_Storebuild-vl/
+rpg_out/

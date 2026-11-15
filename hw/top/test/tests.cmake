@@ -15,6 +15,7 @@ set(BLIMP_VERSIONS
   BlimpV8
   BlimpV8_sp26
   BlimpV9_csr
+  BlimpV10
 )
 
 # ------------------------------------------------------------------------
@@ -288,4 +289,14 @@ cmake_language(DEFER CALL target_link_libraries
 )
 cmake_language(DEFER CALL target_link_libraries
   BlimpV9_csr_illegal_test PRIVATE CSR_TRAP_TEST_TRACE
+)
+
+# ------------------------------------------------------------------------
+# BlimpV10
+# ------------------------------------------------------------------------
+# BlimpV10_rpg_test runs a program from tools/rpg (+prog=<file>) against
+# the ISS in lockstep.
+
+set(BlimpV10_TESTS
+  BlimpV10_test/BlimpV10_rpg_test.v
 )
