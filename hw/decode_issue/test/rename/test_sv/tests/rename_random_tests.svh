@@ -105,6 +105,9 @@ class test_random_flush extends rename_base_test;
     end
     expect_true( branch > 0, "no branch flush happened" );
     expect_true( ecall  > 0, "no ecall flush happened" );
-    expect_true( many   > 0, "no flush discarded two or more writers" );
+    // With one spare register (NUM_PREGS = 33) at most one writer can be
+    // in flight, so a flush can never discard two.
+    if( env.num_pregs - 32 >= 2 )
+      expect_true( many > 0, "no flush discarded two or more writers" );
   endfunction
 endclass

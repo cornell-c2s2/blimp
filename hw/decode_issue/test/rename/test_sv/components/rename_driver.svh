@@ -44,6 +44,7 @@ class rename_driver;
   rob_entry_t  rob [$];
   rename_item  cur;            // instruction currently presented to rename
   bit          hold_commits = 0;
+  int unsigned hold_left    = 0;  // >0: hold releases itself after this many cycles
   int unsigned idle_left    = 0;
   bit          draining     = 0;
 
@@ -106,7 +107,7 @@ class rename_driver;
       if( !gen2drv.try_get( it ) ) return;
       case( it.kind )
         ITEM_INSTR:           begin cur = it; instrs_fetched++; end
-        ITEM_HOLD_COMMITS:    hold_commits = 1;
+        ITEM_HOLD_COMMITS:    begin hold_commits = 1; hold_left = it.idle_cycles; end
         ITEM_RELEASE_COMMITS: hold_commits = 0;
         ITEM_IDLE:            idle_left = it.idle_cycles;
         ITEM_DRAIN:           draining = ( rob.size() != 0 );
@@ -126,6 +127,13 @@ class rename_driver;
     flushing   = 0;
 
     fetch();
+
+    // A timed hold releases itself (lets a test hold commits while an
+    // instruction is stalled in rename, which would block a RELEASE item).
+    if( hold_commits && ( hold_left > 0 ) ) begin
+      hold_left--;
+      if( hold_left == 0 ) hold_commits = 0;
+    end
 
     // Commit the oldest instruction if it finished in an earlier cycle.
     if( !hold_commits && ( rob.size() > 0 ) && rob[0].completed

@@ -8,3 +8,4 @@ ucli.key
 *.vpd
 *.vcd
 urgReport/
+.fsm*

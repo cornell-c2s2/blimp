@@ -17,7 +17,8 @@
 
 typedef enum int {
   ITEM_INSTR,          // one instruction to rename
-  ITEM_HOLD_COMMITS,   // driver stops committing until released
+  ITEM_HOLD_COMMITS,   // driver stops committing until released (or for
+                       // idle_cycles cycles if idle_cycles > 0)
   ITEM_RELEASE_COMMITS,
   ITEM_IDLE,           // driver presents no rename for idle_cycles cycles
   ITEM_DRAIN           // driver waits until nothing is in flight
