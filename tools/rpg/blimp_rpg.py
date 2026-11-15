@@ -229,6 +229,7 @@ class Generator:
                 left -= n
 
         # Signature: load every word of each region in use.
+        self.sig_index = len(self.code)
         sig = []
         for base_reg, used in ((R_DATA, True), (R_SRAM, a.sram_pct > 0)):
             if used:
@@ -262,6 +263,7 @@ class Generator:
             print(f"asm {pc:08x} {text}", file=out)
 
         print(f"end {CODE_BASE + 4 * self.end_index:08x}", file=out)
+        print(f"# signature {CODE_BASE + 4 * self.sig_index:08x}", file=out)
 
         # Trap handler: mepc += 4, return. Uses only x29.
         handler = [f"csrrs x{R_SCRATCH}, 0x341, x0",

@@ -31,7 +31,7 @@ make coverage_reports            # URG report from the .vdb
 | Phase 2.1 Survey + design (`tools/rpg/DESIGN.md`) | done: recommend a small custom generator on the existing DPI assembler + in-process ISS |
 | Phase 2.2 BlimpV10 harness + rpg test top | done (`hw/top/test/BlimpV10TestHarness.v`, `BlimpV10_test/BlimpV10_rpg_test.v`, registered in tests.cmake) |
 | Phase 2.3 Generator prototype (`tools/rpg/blimp_rpg.py`, `run_rpg.sh`), end-to-end run | done: 300 runs (150 seeds x 2 suites, 6 knob mixes) all match the ISS; negative self-test detects a mismatch |
-| Phase 2.4 Core-level coverage plan and trace-based metrics | todo |
+| Phase 2.4 Core-level coverage plan and trace-based metrics | done: `rpg_coverage.py` (12 coverpoints, 63 bins, 100% on the default mix); plan in DESIGN.md section 4 |
 
 ## Open questions
 
@@ -71,4 +71,11 @@ make coverage_reports            # URG report from the .vdb
 
 ## Next step
 
-Phase 2.4: `tools/rpg/rpg_coverage.py` (metrics from program + commit trace) and the coverage plan section in DESIGN.md; then a final README for tools/rpg.
+All milestones done. Suggested next steps, in order:
+1. RTL owner: move the `Ex_gnt` declaration in WritebackCommitUnitL5 above its first use
+   (makes BlimpV10 build under VCS), and drive the arch trace payload in BlimpV10
+   (then run rpg with `+full_arch`).
+2. Hook the rename model/scoreboard/coverage into BlimpV10_rpg_test through a full-core
+   monitor on `DIU.rename_table` (see rename README, "Reuse in a full-core environment").
+3. rpg: value-stream knob for INT_MIN / -1, and a store-port monitor for precise-store checks.
+4. Repair or retire the BlimpV8/V9/V9_csr tops broken by the exception-handler merge.

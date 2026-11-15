@@ -157,3 +157,66 @@ the ISS and the RTL in lockstep. On the first difference it prints:
 
 and then stops. It also writes the commit trace to `+trace_out=<file>` for
 offline coverage.
+
+## 3. Prototype status
+
+Implemented:
+- `tools/rpg/blimp_rpg.py`: the generator;
+- `tools/rpg/run_rpg.sh`: batch runner;
+- `tools/rpg/rpg_coverage.py`: trace coverage;
+- `hw/top/test/BlimpV10TestHarness.v` and `hw/top/test/BlimpV10_test/BlimpV10_rpg_test.v`.
+
+Results:
+- **300 runs** (150 seeds x 2 suites, 6 knob mixes) match the ISS. The suites are
+  36 physical registers, and 33 physical registers with slower memory. The knob mixes
+  are: default, x2-only reuse, branch-heavy, mul/div-heavy, memory-heavy with 50% SRAM
+  window, and 3000-instruction programs.
+- **Negative self-test:** `selftest_mismatch.txt` loads a word into the RTL memory only.
+  The test reports the first mismatch at the expected retirement.
+
+Limits of the prototype:
+- **BlimpV10 publishes only the legacy trace fields** (pc, rd, data, write enable).
+  Traps, mret and redirects are checked by retirement order and PC, not by the trap,
+  cause and redirect fields. `+full_arch` enables the full comparison once V10 drives
+  the arch payload.
+- **Stores are checked through the end-of-test signature and later loads**, not when
+  they reach memory. A memory-port monitor (store order and content against committed
+  stores) is the next step for precise-exception checking.
+- **The build uses Verilator** (`build-vl/`), because BlimpV10 does not compile under
+  VCS yet (WritebackCommitUnitL5 uses `Ex_gnt` before declaring it).
+
+## 4. Core-level coverage plan
+
+**From the commit trace.** These are implemented in `rpg_coverage.py`; register values
+are rebuilt from the trace:
+
+| Coverpoint | Bins | Why |
+|---|---|---|
+| Instruction mix | each category | the weights actually produce every kind |
+| RAW distance | 1, 2, 3-4, 5-8, 9+, no producer | short distances stress rename lookup and bypass; long ones the committed map |
+| Branch outcome | each branch x taken / not | every taken branch flushes at commit in V10 |
+| Jump kind | jal / jalr x link / x0 | link writes commit in the flush cycle (the `jal x1` recovery case) |
+| Division corners | divide by zero, INT_MIN / -1, normal | spec-defined results that differ from a naive divider |
+| Store byte lanes | sb lane 0-3, sh lane 0/2, sw | store-queue byte masks and forwarding merges |
+| Load byte lanes | byte 0-3, half 0/2, word | load alignment and sign/zero extension |
+| Memory window | data / SRAM window x load / store | the off-chip SRAM address range |
+| Destination x0 | x0 / other | x0 never renamed |
+| Back-to-back same destination | yes / no | rename reuse |
+| Traps | ecall, mret | late-commit trap entry and return |
+| Redirect cause | branch, jump, trap | flush sources |
+
+**From microarchitectural monitors in the full core.** These are not visible in the
+commit trace; they come from the rename / store-queue monitors and coverage classes:
+
+| Coverpoint | Source |
+|---|---|
+| Free-list occupancy (empty, nearly empty, full) at rename and at each flush | rename monitor + `rename_coverage` (`cg_free`, `cg_flush`) |
+| Flush depth: younger writers discarded (0, 1, 2-3, 4+) x cause | `rename_coverage.cg_flush` |
+| RAW with 1 vs several pending writers; same-cycle writeback bypass | `rename_coverage.cg_raw` |
+| Store-queue occupancy, forwarding hit kind (none / partial / full), squash position | store-queue coverage (`sq_coverage`) |
+| Completed-store-buffer full while a store is at the ROB head | perf counter `n_store_block` / CSB monitor |
+| Flush with a slow op in flight (div, load waiting on memory) | full-core monitor on execute-unit kill signals |
+| Sequence-number wrap, ROB full | commit unit monitor |
+
+**Known thin bin:** INT_MIN / -1 was hit only twice in 80 runs. A value-stream knob
+(seed registers with 0x80000000 and -1 before div/rem) would make it routine.
