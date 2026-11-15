@@ -27,8 +27,8 @@ make coverage_reports            # URG report from the .vdb
 | 2. Driver (core emulator), monitor, scoreboard, coverage, env | done: compiles clean in VCS; test_random_reuse and test_random_flush pass (seed 1, N=36) |
 | 3. Directed tests | done: 5 directed + 2 random, all pass on N=33/36/64 for seeds 1-5 (105 runs) |
 | 4. Random tests, suites, Makefile flow, coverage report, mutation check | done: 8 tests x 3 suites pass for seeds 1-3; 11/11 injected RTL bugs caught; functional coverage 100% (N=36, 64), 88% (N=33, rest unreachable) |
-| 5. README with test explanations and full-core notes | todo |
-| Phase 2: random program generator exploration | not started |
+| 5. README with test explanations and full-core notes | done |
+| Phase 2: random program generator exploration | in progress: survey |
 
 ## Open questions
 
@@ -50,4 +50,4 @@ make coverage_reports            # URG report from the .vdb
 
 ## Next step
 
-Write `README.md`: test catalog with explanations, how to run, coverage notes, full-core integration notes.
+Phase 2 step 1: survey riscv-dv, AAPG and FORCE-RISCV, and check what BLIMP's ISS, assembler and simulators can already do for a full-core program run.
