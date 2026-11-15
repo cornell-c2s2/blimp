@@ -1,0 +1,10 @@
+simv*
+csrc/
+*.daidir/
+*.vdb/
+*.rpt/
+*.log
+ucli.key
+*.vpd
+*.vcd
+urgReport/

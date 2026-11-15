@@ -24,7 +24,7 @@ make coverage_reports            # URG report from the .vdb
 |---|---|
 | 0. Branch, layout, PROGRESS.md | done |
 | 1. Interface, transactions, model | done (compile-checked with a probe top) |
-| 2. Driver (core emulator), monitor, scoreboard, coverage, env | todo |
+| 2. Driver (core emulator), monitor, scoreboard, coverage, env | done: compiles clean in VCS; test_random_reuse and test_random_flush pass (seed 1, N=36) |
 | 3. Directed tests | todo |
 | 4. Random tests, suites, Makefile flow, coverage report | todo |
 | 5. README with test explanations and full-core notes | todo |
@@ -36,4 +36,4 @@ make coverage_reports            # URG report from the .vdb
 
 ## Next step
 
-Write the driver (core emulator), monitor, scoreboard, coverage and env classes.
+Write the five directed tests in `test_sv/tests/rename_directed_tests.svh` and register them in `create_test`.
