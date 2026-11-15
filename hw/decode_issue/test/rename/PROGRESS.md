@@ -23,7 +23,7 @@ make coverage_reports            # URG report from the .vdb
 | Milestone | State |
 |---|---|
 | 0. Branch, layout, PROGRESS.md | done |
-| 1. Interface, transactions, model | todo |
+| 1. Interface, transactions, model | done (compile-checked with a probe top) |
 | 2. Driver (core emulator), monitor, scoreboard, coverage, env | todo |
 | 3. Directed tests | todo |
 | 4. Random tests, suites, Makefile flow, coverage report | todo |
@@ -36,4 +36,4 @@ make coverage_reports            # URG report from the .vdb
 
 ## Next step
 
-Write `test_sv/rename_if.sv` and the transaction and model classes.
+Write the driver (core emulator), monitor, scoreboard, coverage and env classes.
