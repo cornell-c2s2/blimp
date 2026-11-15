@@ -28,7 +28,10 @@ make coverage_reports            # URG report from the .vdb
 | 3. Directed tests | done: 5 directed + 2 random, all pass on N=33/36/64 for seeds 1-5 (105 runs) |
 | 4. Random tests, suites, Makefile flow, coverage report, mutation check | done: 8 tests x 3 suites pass for seeds 1-3; 11/11 injected RTL bugs caught; functional coverage 100% (N=36, 64), 88% (N=33, rest unreachable) |
 | 5. README with test explanations and full-core notes | done |
-| Phase 2: random program generator exploration | in progress: survey |
+| Phase 2.1 Survey + design (`tools/rpg/DESIGN.md`) | done: recommend a small custom generator on the existing DPI assembler + in-process ISS |
+| Phase 2.2 BlimpV10 harness + rpg test top | todo |
+| Phase 2.3 Generator prototype (`tools/rpg/blimp_rpg.py`), end-to-end run | todo |
+| Phase 2.4 Core-level coverage plan and trace-based metrics | todo |
 
 ## Open questions
 
@@ -38,6 +41,14 @@ make coverage_reports            # URG report from the .vdb
 - Code toggle coverage on RenameTable is low (55-82%) because the CompleteNotif /
   CommitNotif fields rename does not use (pc, wdata, seq_num) are tied to 0. Not a
   rename gap; noted in the README.
+
+## Phase 2 blockers found and resolved
+
+- The ISS did not compile (`fl/FLInst.cpp` called `get_uimm`, renamed to `get_zimm` by the
+  csr asm commit). Fixed in its own commit (`f2f878f`).
+- BlimpV8 / V9 / V9_csr tops no longer build after the exception-handler merge (ExQueue and
+  ControlFlowUnitL6 now need squash/commit ports). Only BlimpV10 builds, and it had no test
+  harness, so Phase 2 adds one. Repairing the older tops is an RTL-owner decision.
 
 ## Findings so far
 
@@ -50,4 +61,4 @@ make coverage_reports            # URG report from the .vdb
 
 ## Next step
 
-Phase 2 step 1: survey riscv-dv, AAPG and FORCE-RISCV, and check what BLIMP's ISS, assembler and simulators can already do for a full-core program run.
+Phase 2.2: write `hw/top/test/BlimpV10TestHarness.v` (V9_csr harness with a 3-port memory server) and `BlimpV10_test/BlimpV10_rpg_test.v` (loads `+prog=`, lockstep compare, first-mismatch report). Register in `hw/top/test/tests.cmake`.
