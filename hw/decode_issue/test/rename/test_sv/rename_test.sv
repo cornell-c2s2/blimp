@@ -108,6 +108,7 @@ module rename_test;
     process::self().srandom( seed );
 
     env  = new( rif, NUM_PREGS );
+    void'( $value$plusargs( "timeout=%d", env.timeout_cycles ) );
     test = create_test( test_name, env, seed );
     if( test == null ) $fatal( 1, "unknown test '%s'", test_name );
 

@@ -7,8 +7,9 @@
 //
 // Covergroups:
 //   cg_free    free-list occupancy each cycle, and stalls by occupancy
-//   cg_rename  x0 as dest/source, back-to-back same dest, RAW with 0/1/2+
-//              pending writers, same-cycle writeback bypass
+//   cg_rename  x0 as dest/source, back-to-back same dest, every
+//              architectural register used as a destination
+//   cg_raw     RAW with 0/1/2+ pending writers, same-cycle writeback bypass
 //   cg_flush   flush cause x younger writers in flight, jump-and-link
 //              flush (commit writes rd in the flush cycle), rename blocked
 //              by the flush, free-list occupancy at the flush
@@ -31,6 +32,7 @@ class rename_coverage;
   bit           cv_dest_x0;
   bit           cv_src_x0;
   bit           cv_b2b_same_dest;
+  bit     [4:0] cv_dest_reg;
   int unsigned  cv_raw_writers;
   bit           cv_bypass;
   flush_cause_e cv_cause;
@@ -47,8 +49,12 @@ class rename_coverage;
       bins full         = { max_free };
     }
     cp_stall: coverpoint cv_stall { bins no = { 0 }; bins yes = { 1 }; }
-    // A stall should only happen with an empty free list (or a flush).
-    x_stall_free: cross cp_free, cp_stall;
+    // A stall can only happen with an empty free list. The scoreboard
+    // flags any other stall as an error, so the impossible combinations
+    // are excluded here rather than left as permanent holes.
+    x_stall_free: cross cp_free, cp_stall {
+      ignore_bins stall_not_empty = binsof( cp_stall.yes ) && !binsof( cp_free.empty );
+    }
   endgroup
 
   covergroup cg_rename;
@@ -56,6 +62,10 @@ class rename_coverage;
     cp_dest_x0:  coverpoint cv_dest_x0       { bins no = { 0 }; bins yes = { 1 }; }
     cp_src_x0:   coverpoint cv_src_x0        { bins no = { 0 }; bins yes = { 1 }; }
     cp_b2b:      coverpoint cv_b2b_same_dest { bins no = { 0 }; bins yes = { 1 }; }
+    // Every architectural register renamed at least once. The table is a
+    // separate piece of logic per register, so a register no test writes
+    // is untested logic.
+    cp_dest_reg: coverpoint cv_dest_reg iff ( !cv_dest_x0 ) { bins x[] = { [1:31] }; }
   endgroup
 
   // Sampled once per source lookup of a non-x0 register.
@@ -123,7 +133,9 @@ class rename_coverage;
     // Free-list occupancy at the start of the cycle
     cv_free = 0;
     if( st != null ) for( int p = 1; p < 64; p++ ) cv_free += st.free_vec[p];
-    cv_stall = ( rn != null ) && ( rn.kind == MON_STALL );
+    // Free-list stalls only; a rename refused because of a flush is
+    // covered by cg_flush.cp_blocked.
+    cv_stall = ( rn != null ) && ( rn.kind == MON_STALL ) && ( fl == null );
     cg_free.sample();
 
     // Renames and source lookups (writer counts are pre-cycle state)
@@ -137,6 +149,7 @@ class rename_coverage;
       end
       if( rn.kind == MON_RENAME ) begin
         cv_dest_x0       = ( rn.areg == 0 );
+        cv_dest_reg      = rn.areg;
         cv_src_x0        = ( rn.src_valid[0] && ( rn.src_areg[0] == 0 ) )
                         || ( rn.src_valid[1] && ( rn.src_areg[1] == 0 ) );
         cv_b2b_same_dest = last_dest_valid && ( rn.areg != 0 ) && ( rn.areg == last_dest );

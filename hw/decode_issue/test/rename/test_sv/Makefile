@@ -30,7 +30,7 @@ ARGS      ?=
 
 SUITES := 33 36 64
 TESTS  := test_back_to_back_same_dest test_raw_multi_writer test_x0 \
-          test_free_list_empty test_flush_recovery \
+          test_free_list_empty test_flush_recovery test_all_registers \
           test_random_reuse test_random_flush
 
 GEN_WAVES    ?= False

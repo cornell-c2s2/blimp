@@ -250,16 +250,20 @@ endclass
 //------------------------------------------------------------------------
 // test_flush_recovery
 //------------------------------------------------------------------------
-// Four flushes, each after the previous one has drained:
+// Six flushes, each after the previous one has drained:
 //   a) taken branch with up to 3 younger writers in flight
 //   b) ecall with up to 2 younger writers in flight
 //   c) jal x1 (jump that writes x1) followed by a younger write of x1
 //   d) taken branch with no younger writer at all
+//   e) ecall with no younger writer
+//   f) ecall with exactly one younger writer
 // Expected after every flush:
 //   - rename table == ArchitecturalRenameTable, nothing pending (the
 //     scoreboard checks this on the cycle after each flush)
 //   - every register the discarded writers held is back on the free list
 //     (free list == everything the architectural map does not use)
+//   - no source is left pending (in a) one discarded writer is still
+//     waiting for writeback when the flush happens)
 //   - for c), x1 maps to the jump's own register: the commit in the flush
 //     cycle must be included in the recovered map
 // Bug it catches: recovery that copies the architectural map as it was
@@ -271,7 +275,7 @@ endclass
 //   is empty for good and the core hangs.
 
 class test_flush_recovery extends rename_base_test;
-  int unsigned exp_younger [4];
+  int unsigned exp_younger [6];
   int unsigned spare;
 
   function new( rename_env env, int unsigned seed );
@@ -290,7 +294,9 @@ class test_flush_recovery extends rename_base_test;
     env.gen.add_instr( 0, 1, 2, CAUSE_BRANCH, 10 );
     env.gen.add_instr( 11, 1, 1 );
     env.gen.add_instr( 12, 11, 1 );
-    env.gen.add_instr( 13, 12, 11 );
+    // Long writeback latency: still pending when the flush hits, so the
+    // recovered map must clear pending bits, not keep them.
+    env.gen.add_instr( 13, 12, 11, CAUSE_NONE, 40 );
     env.gen.add_ctrl( ITEM_DRAIN );
     exp_younger[0] = min2( 3, spare );
 
@@ -313,6 +319,19 @@ class test_flush_recovery extends rename_base_test;
     env.gen.add_ctrl( ITEM_IDLE, 10 );
     env.gen.add_ctrl( ITEM_DRAIN );
     exp_younger[3] = 0;
+
+    // e) ecall with nothing younger
+    env.gen.add_instr( 0, 0, 0, CAUSE_ECALL, 0 );
+    env.gen.add_ctrl( ITEM_IDLE, 10 );
+    env.gen.add_ctrl( ITEM_DRAIN );
+    exp_younger[4] = 0;
+
+    // f) ecall with exactly one younger writer
+    env.gen.add_instr( 0, 0, 0, CAUSE_ECALL, 10 );
+    env.gen.add_instr( 16, 1, 1 );
+    env.gen.add_ctrl( ITEM_IDLE, 15 );
+    env.gen.add_ctrl( ITEM_DRAIN );
+    exp_younger[5] = 1;
   endfunction
 
   virtual function void check_scenario();
@@ -329,14 +348,16 @@ class test_flush_recovery extends rename_base_test;
         found_jal = 1;
       end
     end
-    expect_true( fl.size() == 4, $sformatf( "expected 4 flushes, saw %0d", fl.size() ) );
-    if( fl.size() != 4 ) return;
+    expect_true( fl.size() == 6, $sformatf( "expected 6 flushes, saw %0d", fl.size() ) );
+    if( fl.size() != 6 ) return;
 
     expect_true( fl[0].cause == CAUSE_BRANCH, "flush a) should be a branch" );
     expect_true( fl[1].cause == CAUSE_ECALL,  "flush b) should be an ecall" );
     expect_true( fl[2].cause == CAUSE_BRANCH, "flush c) should be a jump" );
     expect_true( fl[2].wen && ( fl[2].waddr == 1 ), "flush c) should commit a write of x1" );
-    for( int i = 0; i < 4; i++ )
+    expect_true( fl[4].cause == CAUSE_ECALL,  "flush e) should be an ecall" );
+    expect_true( fl[5].cause == CAUSE_ECALL,  "flush f) should be an ecall" );
+    for( int i = 0; i < 6; i++ )
       expect_true( fl[i].younger == exp_younger[i],
         $sformatf( "flush %0d discarded %0d younger writers, expected %0d",
                    i, fl[i].younger, exp_younger[i] ) );
@@ -345,5 +366,73 @@ class test_flush_recovery extends rename_base_test;
     // jump's register.
     expect_true( found_jal && ( env.sb.model.art[1] == jal_preg ),
       $sformatf( "after jal x1 flush, x1 should map to the jump's register P%0d", jal_preg ) );
+  endfunction
+endclass
+
+//------------------------------------------------------------------------
+// test_all_registers
+//------------------------------------------------------------------------
+// What: writes every architectural register x1..x31 once, reads every one
+//   back, then flushes while younger writes of x16..x31 are in flight and
+//   reads every register again.
+// Why: the rename table is one generated block of logic per architectural
+//   register. The other tests only touch a dozen registers (the random
+//   ones only x1..x4), so most of those blocks were never exercised. The
+//   mutation check proved it: breaking only x20's entry went unnoticed
+//   until this test existed.
+// Expected:
+//   - every register is renamed (see cg_rename.cp_dest_reg coverage)
+//   - each reader (all issued with nothing in flight) maps to the last
+//     committed write of its register, before and after the flush
+//   - after the flush every entry is restored from the architectural map
+//     (checked by the scoreboard the cycle after the flush)
+// Bug it catches: a wiring error in one entry, e.g. entry 20 never
+//   updating on rename. x20 would keep pointing at P20, the scoreboard
+//   reports "rename table x20 -> P20, model P.." and the reader of x20
+//   gets a stale register.
+
+class test_all_registers extends rename_base_test;
+  function new( rename_env env, int unsigned seed );
+    super.new( env, seed );
+    name = "test_all_registers";
+  endfunction
+
+  virtual function void build_stimulus();
+    for( int a = 1; a < 32; a++ ) env.gen.add_instr( a, a - 1, a );   // write xa
+    env.gen.add_ctrl( ITEM_DRAIN );
+    for( int a = 1; a < 32; a++ ) env.gen.add_instr( 0, a, 32 - a );  // read xa
+    env.gen.add_ctrl( ITEM_DRAIN );
+    env.gen.add_instr( 0, 1, 2, CAUSE_BRANCH, 15 );                   // flush
+    for( int a = 16; a < 32; a++ ) env.gen.add_instr( a, a, 1 );      // younger writes
+    env.gen.add_ctrl( ITEM_DRAIN );
+    for( int a = 1; a < 32; a++ ) env.gen.add_instr( 0, a, 0 );       // read again
+    env.gen.add_ctrl( ITEM_DRAIN );
+  endfunction
+
+  virtual function void check_scenario();
+    bit [5:0] committed [32];   // last committed register of each xa
+    bit       renamed   [32];
+    int unsigned readers = 0;
+    for( int a = 0; a < 32; a++ ) committed[a] = a;   // reset mapping
+
+    // Every reader here is issued after a DRAIN (nothing in flight), so it
+    // must map to the last COMMITTED write of its register. This is
+    // tracked from commit events, independently of the model.
+    foreach( env.sb.log[i] ) begin
+      sb_record r = env.sb.log[i];
+      if( ( r.kind == MON_COMMIT ) && r.wen && ( r.waddr != 0 ) ) committed[r.waddr] = r.preg;
+      if( ( r.kind == MON_RENAME ) && ( r.areg != 0 ) ) renamed[r.areg] = 1;
+      if( ( r.kind == MON_RENAME ) && ( r.areg == 0 ) && ( r.src_areg[0] != 0 ) ) begin
+        readers++;
+        expect_true( r.src_preg[0] == committed[r.src_areg[0]],
+          $sformatf( "reader of x%0d at cycle %0d got P%0d, last committed write is P%0d",
+                     r.src_areg[0], r.cycle, r.src_preg[0], committed[r.src_areg[0]] ) );
+      end
+    end
+    for( int a = 1; a < 32; a++ )
+      expect_true( renamed[a], $sformatf( "x%0d was never renamed", a ) );
+    // 31 readers before the flush, the branch itself (reads x1), 31 after.
+    expect_true( readers == 63, $sformatf( "expected 63 readers, saw %0d", readers ) );
+    expect_true( count( MON_FLUSH ) == 1, "expected one flush" );
   endfunction
 endclass
