@@ -18,6 +18,7 @@ set(APP_SUBDIRS
   echo
   hello
   sqrt
+  timer
   ubmark
 )
 
@@ -27,6 +28,7 @@ set(APP_SUBDIRS
 
 set(UTIL_FILES
   utils/blimp_exit.cpp
+  utils/blimp_intr.cpp
   utils/blimp_misc.cpp
   utils/blimp_rand.cpp
   utils/blimp_stats.cpp

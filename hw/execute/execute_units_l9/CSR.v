@@ -1,7 +1,7 @@
 //========================================================================
 // CSR.v
 //========================================================================
-// Execute unit for CSR and system instructions
+// Execute unit for CSR and system instructions, and interrupts
 //========================================================================
 
 `ifndef HW_EXECUTE_EXECUTE_VARIANTS_L9_CSR_V
@@ -112,6 +112,7 @@ typedef struct packed {
       OP_CSRRS, OP_CSRRSI: csr_cmd = CSR_CMD_SET;
       OP_CSRRC, OP_CSRRCI: csr_cmd = CSR_CMD_CLEAR;
       OP_MRET:             csr_cmd = CSR_CMD_MRET;
+      OP_INTR:             csr_cmd = CSR_CMD_INTR;
       OP_ECALL:  begin exc_val = 1'b1; exc_cause = EXC_ECALL_M;    end
       OP_EBREAK: begin exc_val = 1'b1; exc_cause = EXC_BREAKPOINT; end
       default: ;
@@ -130,7 +131,7 @@ typedef struct packed {
 
   assign W.csr_cmd   = csr_cmd;
   assign W.csr_addr  = D_reg.op2[11:0];
-  assign W.csr_wdata = D_reg.op1; // rs1 value or zimm
+  assign W.csr_wdata = D_reg.op1; // rs1 value, zimm or interrupt cause
   assign W.exc_val   = exc_val;
   assign W.exc_cause = exc_cause;
   assign W.exc_tval  = 32'b0;

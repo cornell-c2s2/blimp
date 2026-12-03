@@ -1,11 +1,13 @@
 //========================================================================
 // BlimpV10_sim.v
 //========================================================================
-// A module for simulating BlimpV10
+// A module for simulating BlimpV10, with a CLINT to raise interrupts
 
 `include "asm/assemble.v"
+`include "hw/clint/CLINT.v"
 `include "hw/top/BlimpV10.v"
 `include "hw/top/sim/utils/SimUtils.v"
+`include "hw/util/MemRouter.v"
 `include "intf/MemIntf.v"
 `include "intf/InstTraceNotif.v"
 `include "test/fl/MemIntfTestServer_NPort.v"
@@ -39,6 +41,21 @@ module BlimpV10_sim;
     .p_opaq_bits (p_opaq_bits)
   ) mem_intf[3]();
 
+  MemIntf #(
+    .p_opaq_bits (p_opaq_bits)
+  ) data_intf();
+
+  MemIntf #(
+    .p_opaq_bits (p_opaq_bits)
+  ) store_intf();
+
+  MemIntf #(
+    .p_opaq_bits (p_opaq_bits)
+  ) clint_intf[2]();
+
+  logic mtip;
+  logic msip;
+
   InstTraceNotif inst_trace_notif();
 
   BlimpV10 #(
@@ -47,8 +64,8 @@ module BlimpV10_sim;
     .p_num_phys_regs (p_num_phys_regs)
   ) dut (
     .inst_mem           (mem_intf[0]),
-    .data_mem           (mem_intf[1]),
-    .store_mem          (mem_intf[2]),
+    .data_mem           (data_intf),
+    .store_mem          (store_intf),
     .inst_trace         (inst_trace_notif),
     .inst_trace_deq_rdy (1'b1),
     .debug              (1'b0),
@@ -78,6 +95,33 @@ module BlimpV10_sim;
       );
     end
   end
+
+  //----------------------------------------------------------------------
+  // CLINT
+  //----------------------------------------------------------------------
+  // Loads and stores to 0xF1000000 - 0xF100FFFF go to the CLINT
+
+  MemRouter data_router (
+    .client (data_intf),
+    .mem    (mem_intf[1]),
+    .periph (clint_intf[0]),
+    .*
+  );
+
+  MemRouter store_router (
+    .client (store_intf),
+    .mem    (mem_intf[2]),
+    .periph (clint_intf[1]),
+    .*
+  );
+
+  CLINT #(
+    .p_opaq_bits (p_opaq_bits)
+  ) clint (
+    .load  (clint_intf[0]),
+    .store (clint_intf[1]),
+    .*
+  );
 
   //----------------------------------------------------------------------
   // FL Memory
@@ -146,7 +190,7 @@ module BlimpV10_sim;
     n_cycles++;
     if(  dut.commit_notif.val )                            n_commit++;
     if(  dut.squash_arb_notif[3].val )                     n_sq_branch++;   // branch/jump redirect at commit
-    if(  dut.squash_arb_notif[2].val )                     n_sq_trap++;     // ECALL/EBREAK/MRET
+    if(  dut.squash_arb_notif[2].val )                     n_sq_trap++;     // ECALL/EBREAK/MRET, interrupts
     if( !dut.f__d_intf.val )                               n_fetch_empty++; // decode has nothing to work on
     if(  dut.f__d_intf.val & !dut.f__d_intf.rdy )          n_decode_stall++;
     if(  dut.WCU.rob_deq_rdy & dut.WCU.head_is_store

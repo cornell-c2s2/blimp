@@ -6,6 +6,7 @@
 // Stores all control and status registers (CSRs)
 //  - Reads are combinational through CSRIntf
 //  - Writes are sequential through CSRNotif
+//  - Pending interrupts are published through IntrNotif
 
 `ifndef HW_CSR_CSRFILE_V
 `define HW_CSR_CSRFILE_V
@@ -14,6 +15,7 @@
 `include "defs/UArch.v"
 `include "intf/CSRIntf.v"
 `include "intf/CSRNotif.v"
+`include "intf/IntrNotif.v"
 `include "intf/SquashNotif.v"
 
 import CSRDefs::*;
@@ -25,7 +27,12 @@ module CSRFile (
 
   CSRIntf.F_intf  csr,
   CSRNotif.sub    csr_notif,
-  SquashNotif.pub squash
+  SquashNotif.pub squash,
+
+  // Interrupts
+  input  logic    mtip,
+  input  logic    msip,
+  IntrNotif.pub   intr
 );
 
   //----------------------------------------------------------------------
@@ -36,6 +43,8 @@ module CSRFile (
   logic  [2:0] frm;
   logic        mie;
   logic        mpie;
+  logic        mtie;
+  logic        msie;
   logic [31:2] mtvec_base;
   logic [31:0] mscratch;
   logic [31:2] mepc;
@@ -53,11 +62,13 @@ module CSRFile (
       CSR_FRM:      return { 29'b0, frm };
       CSR_FCSR:     return { 24'b0, frm, fflags };
       CSR_MSTATUS:  return { 19'b0, 2'b11, 3'b0, mpie, 3'b0, mie, 3'b0 };
+      CSR_MIE:      return { 24'b0, mtie, 3'b0, msie, 3'b0 };
       CSR_MTVEC:    return { mtvec_base, 2'b00 };
       CSR_MSCRATCH: return mscratch;
       CSR_MEPC:     return { mepc, 2'b00 };
       CSR_MCAUSE:   return { mcause_int, 26'b0, mcause_code };
       CSR_MTVAL:    return mtval;
+      CSR_MIP:      return { 24'b0, mtip, 3'b0, msip, 3'b0 };
       default:      return 32'b0;
     endcase
   endfunction
@@ -90,9 +101,19 @@ module CSRFile (
                   ( csr_notif.cmd == CSR_CMD_CLEAR );
 
   //----------------------------------------------------------------------
+  // Trap entry
+  //----------------------------------------------------------------------
+
+  logic intr_entry;
+  logic trap_entry;
+
+  assign intr_entry = !csr_notif.exc_val & ( csr_notif.cmd == CSR_CMD_INTR );
+  assign trap_entry = csr_notif.exc_val | intr_entry;
+
+  //----------------------------------------------------------------------
   // Update
   //----------------------------------------------------------------------
-  // Priority: exception > MRET > CSR operation
+  // Priority: trap entry > MRET > CSR operation
 
   always_ff @( posedge clk ) begin
     if( rst ) begin
@@ -100,6 +121,8 @@ module CSRFile (
       frm         <= '0;
       mie         <= 1'b0;
       mpie        <= 1'b0;
+      mtie        <= 1'b0;
+      msie        <= 1'b0;
       mtvec_base  <= '0;
       mscratch    <= '0;
       mepc        <= '0;
@@ -108,10 +131,11 @@ module CSRFile (
       mtval       <= '0;
     end
     else if( csr_notif.val ) begin
-      if( csr_notif.exc_val ) begin // Trap entry
+      if( trap_entry ) begin
         mepc        <= csr_notif.pc[31:2];
-        mcause_int  <= 1'b0;
-        mcause_code <= csr_notif.exc_cause;
+        mcause_int  <= intr_entry;
+        mcause_code <= ( intr_entry ) ? csr_notif.wdata[4:0]
+                                      : csr_notif.exc_cause;
         mtval       <= csr_notif.tval;
         mpie        <= mie;
         mie         <= 1'b0;
@@ -132,6 +156,10 @@ module CSRFile (
             mie         <= new_val[3];
             mpie        <= new_val[7];
           end
+          CSR_MIE: begin
+            mtie        <= new_val[7];
+            msie        <= new_val[3];
+          end
           CSR_MTVEC:    mtvec_base <= new_val[31:2];
           CSR_MSCRATCH: mscratch   <= new_val;
           CSR_MEPC:     mepc       <= new_val[31:2];
@@ -150,11 +178,25 @@ module CSRFile (
   // Trap Redirect
   //----------------------------------------------------------------------
 
-  assign squash.val     = csr_notif.val & ( csr_notif.exc_val |
+  assign squash.val     = csr_notif.val & ( trap_entry |
                                             ( csr_notif.cmd == CSR_CMD_MRET ) );
-  assign squash.target  = csr_notif.exc_val ? { mtvec_base, 2'b00 }
-                                            : { mepc, 2'b00 };
+  assign squash.target  = trap_entry ? { mtvec_base, 2'b00 }
+                                     : { mepc, 2'b00 };
   assign squash.seq_num = csr_notif.seq_num;
+
+  //----------------------------------------------------------------------
+  // Pending interrupt
+  //----------------------------------------------------------------------
+  // Priority: software > timer
+
+  logic msi_pending;
+  logic mti_pending;
+
+  assign msi_pending = msip & msie;
+  assign mti_pending = mtip & mtie;
+
+  assign intr.val   = mie & ( msi_pending | mti_pending );
+  assign intr.cause = ( msi_pending ) ? INTR_M_SOFTWARE : INTR_M_TIMER;
 
   //----------------------------------------------------------------------
   // Unused signals

@@ -2,8 +2,8 @@
 // DecodeIssueUnitL7.v
 //========================================================================
 // An in-order, single-issue decoder with register renaming, barriers
-// around CSR and trap instructions, and store queue allocation for
-// stores
+// around CSR and trap instructions, store queue allocation for stores,
+// and interrupts
 
 `ifndef HW_DECODEISSUE_DECODEISSUEUNITVARIANTS_DECODEISSUEUNITL7_V
 `define HW_DECODEISSUE_DECODEISSUEUNITVARIANTS_DECODEISSUEUNITL7_V
@@ -22,6 +22,7 @@
 `include "intf/F__DIntf.v"
 `include "intf/D__XIntf.v"
 `include "intf/CompleteNotif.v"
+`include "intf/IntrNotif.v"
 `include "intf/SquashNotif.v"
 `include "intf/StoreQueueIntf.v"
 
@@ -72,6 +73,13 @@ module DecodeIssueUnitL7 #(
   //----------------------------------------------------------------------
 
   StoreQueueIntf.D_intf sq,
+
+  //----------------------------------------------------------------------
+  // Interrupt Notification
+  //----------------------------------------------------------------------
+  // A pending interrupt issues in place of the instruction in decode
+
+  IntrNotif.sub intr,
 
   input logic debug_stall
 );
@@ -138,6 +146,7 @@ module DecodeIssueUnitL7 #(
   InstDecoder decoder (
     .val       (decoder_val),
     .inst      (F_reg.inst),
+    .intr      (intr.val),
     .uop       (decoder_uop),
     .raddr0    (decoder_raddr0),
     .raddr1    (decoder_raddr1),
@@ -306,7 +315,9 @@ module DecodeIssueUnitL7 #(
   logic [31:0] op1, op2;
 
   always_comb begin
-    if( decoder_op1_sel )
+    if( intr.val )
+      op1 = {27'b0,intr.cause};
+    else if( decoder_op1_sel )
       op1 = {27'b0,F_reg.inst[19:15]};
     else
       op1 = rdata0;
@@ -359,7 +370,8 @@ module DecodeIssueUnitL7 #(
   );
     // Trace on issue: F.rdy stays low while a CSR is in decode
     if( X_xfer )
-      trace = $sformatf("%x: %-30s", F_reg.seq_num, disassemble(F_reg.inst, F_reg.pc) );
+      trace = $sformatf("%x: %-30s", F_reg.seq_num,
+                        intr.val ? "interrupt" : disassemble(F_reg.inst, F_reg.pc) );
     else
       trace = {(32 + ceil_div_4( p_seq_num_bits )){" "}};
   endfunction
