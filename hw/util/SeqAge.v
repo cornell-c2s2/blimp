@@ -9,7 +9,9 @@
 
 `include "intf/CommitNotif.v"
 
-module SeqAge (
+module SeqAge #(
+  parameter p_seq_num_bits = 5 // was read from commit.p_seq_num_bits (crashes xsim 2019.2)
+) (
   input  logic clk,
   input  logic rst,
 
@@ -17,13 +19,18 @@ module SeqAge (
   // Commit Interface
   //----------------------------------------------------------------------
 
-  CommitNotif.sub commit
+  CommitNotif.sub commit,
+
+  //----------------------------------------------------------------------
+  // Oldest in-flight sequence number (lets parents compare ages without
+  // a hierarchical function call, which Vivado synthesis can't resolve)
+  //----------------------------------------------------------------------
+
+  output logic [p_seq_num_bits-1:0] oldest_seq_num
 );
 
-  localparam p_seq_num_bits = commit.p_seq_num_bits;
 
-  // Keep track of the oldest in-flight sequence number
-  logic [p_seq_num_bits-1:0] oldest_seq_num;
+  // Keep track of the oldest in-flight sequence number (output port)
 
   always_ff @( posedge clk ) begin
     if( rst )

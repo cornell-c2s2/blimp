@@ -45,7 +45,22 @@ module SeqNumGenL3 #(
   //----------------------------------------------------------------------
   // Need to keep track to know which to free on a squash
 
-  SeqAge seq_age (
+  logic [p_seq_num_bits-1:0] seq_age_oldest;
+
+  // Same logic as SeqAge.is_older, over the exported oldest_seq_num
+  function automatic logic is_older(
+    input [p_seq_num_bits-1:0] seq_num_0,
+    input [p_seq_num_bits-1:0] seq_num_1
+  );
+    return ( seq_num_0 < seq_num_1       ) ^
+           ( seq_num_0 < seq_age_oldest  ) ^
+           ( seq_num_1 < seq_age_oldest  );
+  endfunction
+
+  SeqAge #(
+    .p_seq_num_bits (p_seq_num_bits)
+  ) seq_age (
+    .oldest_seq_num (seq_age_oldest),
     .*
   );
   
@@ -87,7 +102,7 @@ module SeqNumGenL3 #(
           // Squashing
           // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
-          if( squash.val & seq_age.is_older( squash.seq_num, p_seq_num_bits'(i) ) )
+          if( squash.val & is_older( squash.seq_num, p_seq_num_bits'(i) ) )
             // The corresponding instruction is squashed
             seq_num_list[i] <= FREE;
         end

@@ -135,6 +135,9 @@ module DecodeIssueUnitL5_sp26 #(
   );
 
   logic [31:0] rdata0, rdata1;
+  logic [31:0] rf_rdata [2];
+  assign rdata1 = rf_rdata[0]; // matches lookup_areg order {raddr1, raddr0}
+  assign rdata0 = rf_rdata[1];
 
   logic [p_phys_addr_bits-1:0] alloc_preg, alloc_ppreg;
   logic                        alloc_rdy;
@@ -169,7 +172,7 @@ module DecodeIssueUnitL5_sp26 #(
     .clk                (clk),
     .rst                (rst),
     .raddr              (lookup_preg),
-    .rdata              ({rdata1, rdata0}),
+    .rdata              (rf_rdata),
     .waddr              (complete.preg),
     .wdata              (complete.wdata),
     .wen                (complete.wen & complete.val)
@@ -217,12 +220,27 @@ module DecodeIssueUnitL5_sp26 #(
   // Determine whether we need to squash ourself
   //----------------------------------------------------------------------
   
-  SeqAge seq_age (
+  logic [p_seq_num_bits-1:0] seq_age_oldest;
+
+  // Same logic as SeqAge.is_older, over the exported oldest_seq_num
+  function automatic logic is_older(
+    input [p_seq_num_bits-1:0] seq_num_0,
+    input [p_seq_num_bits-1:0] seq_num_1
+  );
+    return ( seq_num_0 < seq_num_1       ) ^
+           ( seq_num_0 < seq_age_oldest  ) ^
+           ( seq_num_1 < seq_age_oldest  );
+  endfunction
+
+  SeqAge #(
+    .p_seq_num_bits (p_seq_num_bits)
+  ) seq_age (
+    .oldest_seq_num (seq_age_oldest),
     .*
   );
 
   assign should_squash = squash_sub.val & 
-                         seq_age.is_older( squash_sub.seq_num, F_reg.seq_num );
+                         is_older( squash_sub.seq_num, F_reg.seq_num );
 
   //----------------------------------------------------------------------
   // Route the instruction (set val/rdy for pipes) based on uop

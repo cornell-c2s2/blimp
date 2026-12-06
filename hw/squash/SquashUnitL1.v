@@ -48,12 +48,27 @@ module SquashUnitL1Helper #(
   CommitNotif.sub commit
 );
 
-  SeqAge seq_age (
+  logic [p_seq_num_bits-1:0] seq_age_oldest;
+
+  // Same logic as SeqAge.is_older, over the exported oldest_seq_num
+  function automatic logic is_older(
+    input [p_seq_num_bits-1:0] seq_num_0,
+    input [p_seq_num_bits-1:0] seq_num_1
+  );
+    return ( seq_num_0 < seq_num_1       ) ^
+           ( seq_num_0 < seq_age_oldest  ) ^
+           ( seq_num_1 < seq_age_oldest  );
+  endfunction
+
+  SeqAge #(
+    .p_seq_num_bits (p_seq_num_bits)
+  ) seq_age (
+    .oldest_seq_num (seq_age_oldest),
     .*
   );
 
   logic arb0_is_older;
-  assign arb0_is_older = seq_age.is_older(
+  assign arb0_is_older = is_older(
     arb0_seq_num,
     arb1_seq_num
   );

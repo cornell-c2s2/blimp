@@ -71,7 +71,15 @@ module RespArbiter #(
     end
   endgenerate
 
-  assign gnt.msg = arb_msgs.or();
+  // OR-reduce explicitly (xsim 2019.2 mishandles unpacked-array .or())
+  logic [p_msg_bits-1:0] arb_or [p_num_arb];
+  assign arb_or[0] = arb_msgs[0];
+  generate
+    for( i = 1; i < p_num_arb; i = i + 1 ) begin: OR_CHAIN
+      assign arb_or[i] = arb_or[i-1] | arb_msgs[i];
+    end
+  endgenerate
+  assign gnt.msg = arb_or[p_num_arb-1];
 endmodule
 
 `endif // FPGA_NET_RESPARBITER_V
