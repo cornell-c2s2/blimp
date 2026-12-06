@@ -13,7 +13,7 @@ if {$reset_only} {
 analyze -sv12 \
     {*}$defines \
     +incdir+$root \
-    +incdir+$script_dir \
+    +incdir+$script_dir/properties \
     $root/hw/decode_issue/RenameTable.v \
     $script_dir/RenameTableProperties.sv \
     $script_dir/RenameTableBind.sv
