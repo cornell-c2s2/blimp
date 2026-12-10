@@ -27,9 +27,13 @@
 #elif defined(KOS_PLATFORM_BLIMP)
 
 /* ── BLIMP V10 simulator memory map ──────────────────────────────────────── */
-/* Simulator terminal: a word store to UART0_BASE prints one character */
-#define UART0_BASE  0xF0000000u
-#define CLINT_BASE  0xF1000000u   /* Core Local Interruptor */
+/* Simulator terminal (fl/peripherals/FLTerminal.cpp): a word store to
+ * UART0_BASE prints one character. Input is read with TERM_RX_PEEK, which
+ * never waits, and removed with a store to TERM_RX_POP */
+#define UART0_BASE    0xF0000000u
+#define TERM_RX_PEEK  0xF000000Cu
+#define TERM_RX_POP   0xF0000010u
+#define CLINT_BASE    0xF1000000u   /* Core Local Interruptor */
 
 /* CLINT MMIO (M-mode timer) */
 #define CLINT_MTIME     (*(volatile uint64_t *)(CLINT_BASE + 0xBFF8))

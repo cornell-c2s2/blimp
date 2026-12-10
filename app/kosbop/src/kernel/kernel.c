@@ -10,6 +10,7 @@
 #include "task.h"
 #include "scheduler.h"
 #include "heap.h"
+#include "console.h"
 
 extern void trap_entry(void);
 extern void trap_vector_table(void);
@@ -40,8 +41,8 @@ static union {
 
 #define STACK_SIZE 4096
 
-static task_t  task_a, task_b;
-static uint8_t stack_a[STACK_SIZE], stack_b[STACK_SIZE];
+static task_t  task_a, task_b, task_echo;
+static uint8_t stack_a[STACK_SIZE], stack_b[STACK_SIZE], stack_echo[STACK_SIZE];
 
 static void task_a_entry(void) {
     int* a;
@@ -57,6 +58,24 @@ static void task_b_entry(void) {
     for (;;) {
         uart_puts("[B] high priority\r\n");
         task_sleep(20);
+    }
+}
+
+/* Waits for a line of console input and prints it back */
+#define ECHO_PREFIX   "[echo] "
+#define ECHO_LINE_MAX 64 /* including the NUL */
+
+static void task_echo_entry(void) {
+    /* The prefix, the line, "\r\n" and a NUL, printed with one call so
+     * other tasks' output cannot split it */
+    char  out[sizeof(ECHO_PREFIX) - 1 + ECHO_LINE_MAX + 2] = ECHO_PREFIX;
+    char *line = out + sizeof(ECHO_PREFIX) - 1;
+    for (;;) {
+        size_t len = console_getline(line, ECHO_LINE_MAX);
+        line[len]     = '\r';
+        line[len + 1] = '\n';
+        line[len + 2] = '\0';
+        uart_puts(out);
     }
 }
 
@@ -141,8 +160,10 @@ void kernel_main(void) {
 
     task_create(&task_a, task_a_entry, stack_a, STACK_SIZE, 1);
     task_create(&task_b, task_b_entry, stack_b, STACK_SIZE, 3);
+    task_create(&task_echo, task_echo_entry, stack_echo, STACK_SIZE, 2);
     scheduler_add(&task_a);
     scheduler_add(&task_b);
+    scheduler_add(&task_echo);
 
     scheduler_start(); /* never returns */
 }

@@ -96,16 +96,24 @@ void schedule(void) {
 
 /*
  * Put the current task to sleep for `ticks` ticks (1 ms each).
- * Spins (with interrupts open) until tick_handler wakes us.
+ * Spins until tick_handler wakes us, opening interrupts between calls to
+ * schedule(). Interrupts stay off while the task is marked sleeping and
+ * inside schedule(): a tick between choosing the next task and switching
+ * stacks would save this task's stack pointer into the wrong task.
  */
 void task_sleep(uint32_t ticks) {
-    current_task->state       = TASK_SLEEPING;
+    /* The memory clobber in save_and_disable makes the compiler reread
+     * state after the tick may have changed it */
+    (void)save_and_disable_machine_interrupts();
     current_task->sleep_until = tick_count + ticks;
+    current_task->state       = TASK_SLEEPING;
 
     while (current_task->state == TASK_SLEEPING) {
-        enable_machine_interrupts();
         schedule();
+        enable_machine_interrupts();
+        (void)save_and_disable_machine_interrupts();
     }
+    enable_machine_interrupts();
 }
 
 void tick_handler(void) {

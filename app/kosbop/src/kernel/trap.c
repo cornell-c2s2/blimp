@@ -5,6 +5,7 @@
 #include "arch/csr.h"
 #include "arch/timer.h"
 #include "scheduler.h"
+#include "console.h"
 
 #define MCAUSE_INTERRUPT_BIT (1u << 31)
 
@@ -15,6 +16,7 @@ void trap_handler(void) {
         uint32_t code = cause & ~MCAUSE_INTERRUPT_BIT;
         if (code == TIMER_MCAUSE) {
             timer_ack();
+            console_poll();
             tick_handler();
         }
     } else {

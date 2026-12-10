@@ -14,6 +14,7 @@ set(SRC_FILES
   src/kernel/trap.c
   src/kernel/task.c
   src/kernel/scheduler.c
+  src/kernel/console.c
   src/drivers/uart.c
   src/arch/trap_entry.S
   src/arch/context.S
