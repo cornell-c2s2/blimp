@@ -1,5 +1,5 @@
 //========================================================================
-// FLProc.h
+// FLProc.cpp
 //========================================================================
 // Definitions for our functional-level processor
 
@@ -30,6 +30,7 @@ void FLProc::reset()
 {
   pc = 0x000;
   mem.clear();
+  csr.reset();
 }
 
 //------------------------------------------------------------------------
@@ -46,14 +47,37 @@ void FLProc::init( uint32_t addr, std::string assembly )
 }
 
 //------------------------------------------------------------------------
+// Synchronous machine-mode trap entry
+//------------------------------------------------------------------------
+
+FLTrace FLProc::take_trap( uint32_t cause, uint32_t tval )
+{
+  uint32_t inst_pc = pc;
+  pc = csr.enter_trap( inst_pc, cause, tval );
+  FLTrace trace( inst_pc, true, cause );
+  trace.set_trap_value( tval );
+  trace.set_redirect( pc );
+  trace.set_csr_action( FLTrace::CSR_CMD_NONE, 0, 0 );
+  return trace;
+}
+
+//------------------------------------------------------------------------
 // Execution Step
 //------------------------------------------------------------------------
 
 FLTrace FLProc::step()
 {
   // Fetch the instruction
-  FLInst      inst( mem[pc] );
-  inst_name_t inst_name = inst.name();
+  uint32_t    binary = mem[pc];
+  FLInst      inst( binary );
+  inst_name_t inst_name;
+  try {
+    inst_name = inst.name();
+  }
+  catch ( const std::invalid_argument& ) {
+    // Unknown encodings fail lookup before reaching the switch below.
+    return take_trap( 2, binary );
+  }
   uint32_t    inst_pc   = pc;
 
   switch ( inst_name ) {
@@ -463,20 +487,16 @@ FLTrace FLProc::step()
       // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
       // ecall
       // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-      // NOP
 
     case ECALL:
-      throw std::invalid_argument(
-          "No surrounding instruction environment" );
+      return take_trap( 11 );
 
       // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
       // ebreak
       // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-      // NOP
 
     case EBREAK:
-      throw std::invalid_argument(
-          "No surrounding debugging environment: '{}'" );
+      return take_trap( 3 );
 
       //------------------------------------------------------------------
       // RV32M
@@ -601,10 +621,66 @@ FLTrace FLProc::step()
       pc = pc + 4;
       return FLTrace( inst_pc, inst.rd(), regs[inst.rd()],
                       inst.rd() != 0 );
+        
+      //------------------------------------------------------------------
+      // Machine return and Zicsr
+      //------------------------------------------------------------------
+      // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+      // mret
+      // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
-    default:
-      std::string excp =
-          std::format( "Unknown instruction: '{}'", inst.mnemonic() );
-      throw std::invalid_argument( excp );
+    case MRET: {
+        pc = csr.return_from_trap();
+        FLTrace trace( inst_pc, 0, 0, false );
+        trace.set_redirect( pc );
+        trace.set_csr_action( FLTrace::CSR_CMD_MRET, 0, 0 );
+        return trace;
+      }
+
+      // CSR operations capture the source before writing rd, including
+      // when rd == rs1. A zero source field suppresses set/clear writes;
+      // a nonzero register containing zero still performs a CSR write.
+    case CSRRW:
+    case CSRRS:
+    case CSRRC:
+    case CSRRWI:
+    case CSRRSI:
+    case CSRRCI: {
+      uint32_t addr = inst.csr_addr();
+      bool immediate = inst_name == CSRRWI || inst_name == CSRRSI ||
+                       inst_name == CSRRCI;
+      bool exchange = inst_name == CSRRW || inst_name == CSRRWI;
+      bool write = exchange || inst.rs1() != 0;
+
+      // Check legality even when reads or writes are suppressed, before
+      // modifying any destination register or CSR.
+      if ( !csr.contains( addr ) || ( write && ( addr >> 10 ) == 3 ) )
+        return take_trap( 2, binary );
+
+      uint32_t source = immediate ? inst.uimm() : regs[inst.rs1()];
+      uint32_t cmd = exchange ? FLTrace::CSR_CMD_WRITE
+                   : ( inst_name == CSRRS || inst_name == CSRRSI )
+                       ? FLTrace::CSR_CMD_SET : FLTrace::CSR_CMD_CLEAR;
+      uint32_t old_val = ( exchange && inst.rd() == 0 )
+                           ? 0 : csr.read( addr );
+      if ( write ) {
+        uint32_t new_val = source;
+        if ( inst_name == CSRRS || inst_name == CSRRSI )
+          new_val = old_val | source;
+        else if ( inst_name == CSRRC || inst_name == CSRRCI )
+          new_val = old_val & ~source;
+        csr.write( addr, new_val );
+      }
+      if ( inst.rd() != 0 )
+        regs[inst.rd()] = old_val;
+      pc += 4;
+      FLTrace trace( inst_pc, inst.rd(), regs[inst.rd()], inst.rd() != 0 );
+      trace.set_csr_action( cmd, addr, source );
+      return trace;
+    }
+
+    default: {
+      return take_trap( 2, binary );
+    }
   }
 }

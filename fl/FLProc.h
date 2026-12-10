@@ -6,6 +6,7 @@
 #ifndef FL_PROC_H
 #define FL_PROC_H
 
+#include "fl/FLCSRfile.h"
 #include "fl/FLInst.h"
 #include "fl/FLMem.h"
 #include "fl/FLRegfile.h"
@@ -39,10 +40,13 @@ class FLProc {
   uint32_t  pc;
   FLRegfile regs;
   FLMem     mem;
+  FLCSRfile csr;
 
   // Peripherals
   FLExit     exit;
   FLTerminal terminal;
+
+  FLTrace  take_trap( uint32_t cause, uint32_t tval = 0 );
 };
 
 #endif  // FL_PROC_H
