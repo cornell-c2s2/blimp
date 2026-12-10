@@ -18,6 +18,7 @@ set(APP_SUBDIRS
   echo
   hello
   kosbop
+  perf
   sqrt
   timer
   ubmark
@@ -31,6 +32,7 @@ set(UTIL_FILES
   utils/blimp_exit.cpp
   utils/blimp_intr.cpp
   utils/blimp_misc.cpp
+  utils/blimp_perf.cpp
   utils/blimp_rand.cpp
   utils/blimp_stats.cpp
   utils/blimp_stdio.cpp
