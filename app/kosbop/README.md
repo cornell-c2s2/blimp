@@ -22,6 +22,9 @@ Type a line and press Enter: `[echo] <line>` appears while `[A]` and `[B]` keep 
 - The simulator manages about 100,000 cycles a second, so `[B]` prints about twice a second and `[A]` about every 5 seconds.
 - The terminal shows what you type as you type it, so task output can appear in the middle of a line being typed. The line KOSBOP receives is
   unaffected.
+- Optional split screen: `BLIMP_TERMINAL_SPLIT=1 ./v10-sim +elf=app/kosbop` keeps the bottom row for typing (`> `) and scrolls the tasks'
+  output above it, logging each line you enter as `> line`. It needs a terminal with scroll regions; it works in most standalone terminals
+  but not in VS Code's.
 - Input can also be piped: `printf 'hello\n' | ./v10-sim +elf=app/kosbop +timeout=600000`.
 
 ## Source
