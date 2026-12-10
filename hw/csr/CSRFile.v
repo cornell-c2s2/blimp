@@ -1,17 +1,17 @@
 //========================================================================
 // CSRFile.v
 //========================================================================
-// Author: Emily Lan
-//========================================================================
 // Stores all control and status registers (CSRs)
 //  - Reads are combinational through CSRIntf
 //  - Writes are sequential through CSRNotif
 //  - Pending interrupts are published through IntrNotif
+//  - Performance counters are read through perf
 
 `ifndef HW_CSR_CSRFILE_V
 `define HW_CSR_CSRFILE_V
 
 `include "defs/CSRDefs.v"
+`include "defs/PerfDefs.v"
 `include "defs/UArch.v"
 `include "intf/CSRIntf.v"
 `include "intf/CSRNotif.v"
@@ -19,6 +19,7 @@
 `include "intf/SquashNotif.v"
 
 import CSRDefs::*;
+import PerfDefs::*;
 import UArch::*;
 
 module CSRFile (
@@ -28,6 +29,7 @@ module CSRFile (
   CSRIntf.F_intf  csr,
   CSRNotif.sub    csr_notif,
   SquashNotif.pub squash,
+  CSRIntf.X_intf  perf,
 
   // Interrupts
   input  logic    mtip,
@@ -75,8 +77,10 @@ module CSRFile (
 
   logic [31:0] old_val;
 
+  assign perf.addr = csr.addr;
+
   always_comb begin
-    csr.rdata = read_csr( csr.addr );
+    csr.rdata = is_counter_csr( csr.addr ) ? perf.rdata : read_csr( csr.addr );
     old_val   = read_csr( csr_notif.addr );
   end
 

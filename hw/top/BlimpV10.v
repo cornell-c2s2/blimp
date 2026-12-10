@@ -19,6 +19,7 @@
 `include "hw/execute/execute_units_l6/ControlFlowUnitL6.v"
 `include "hw/execute/execute_units_l9/CSR.v"
 `include "hw/csr/CSRFile.v"
+`include "hw/csr/PerfCounters.v"
 `include "hw/squash/SquashUnitL1.v"
 `include "hw/writeback_commit/writeback_commit_unit_variants/WritebackCommitUnitL5.v"
 `include "intf/MemIntf.v"
@@ -149,6 +150,10 @@ module BlimpV10 #(
   ) csr_notif();
 
   IntrNotif intr_notif();
+
+  CSRIntf perf_intf();
+
+  perf_slot_t perf_slot;
 
   logic [4:0] unused_complete_waddr;
   assign unused_complete_waddr = complete_notif.waddr;
@@ -313,6 +318,7 @@ module BlimpV10 #(
     .commit      (commit_notif),
     .sq          (sq_intf),
     .intr        (intr_notif),
+    .perf_slot   (perf_slot),
     .debug_stall (debug_stall),
     .clk         (clk),
     .rst         (rst)
@@ -382,11 +388,25 @@ module BlimpV10 #(
     .csr       (csr_intf),
     .csr_notif (csr_notif),
     .squash    (squash_arb_notif[2]),
+    .perf      (perf_intf),
     .mtip      (mtip),
     .msip      (msip),
     .intr      (intr_notif),
     .clk       (clk),
     .rst       (rst)
+  );
+
+  PerfCounters perf_counters (
+    .slot          (perf_slot),
+    .commit        (commit_notif.val),
+    .complete      (complete_notif.val),
+    .branch_squash (squash_arb_notif[3].val),
+    .trap_squash   (squash_arb_notif[2].val),
+    .load_req      (data_mem.req_val  & data_mem.req_rdy),
+    .load_resp     (data_mem.resp_val & data_mem.resp_rdy),
+    .csr           (perf_intf),
+    .clk           (clk),
+    .rst           (rst)
   );
 
   WritebackCommitUnitL5 #(

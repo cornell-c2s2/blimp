@@ -13,6 +13,7 @@
 `endif
 
 `include "defs/ISA.v"
+`include "defs/PerfDefs.v"
 `include "hw/decode_issue/InstDecoder.v"
 `include "hw/decode_issue/ImmGen.v"
 `include "hw/decode_issue/InstRouter.v"
@@ -27,6 +28,7 @@
 `include "intf/StoreQueueIntf.v"
 
 import ISA::*;
+import PerfDefs::*;
 
 module DecodeIssueUnitL7 #(
   parameter p_num_pipes                                = 1,
@@ -80,6 +82,13 @@ module DecodeIssueUnitL7 #(
   // A pending interrupt issues in place of the instruction in decode
 
   IntrNotif.sub intr,
+
+  //----------------------------------------------------------------------
+  // Performance
+  //----------------------------------------------------------------------
+  // Where this cycle's issue slot went
+
+  output perf_slot_t perf_slot,
 
   input logic debug_stall
 );
@@ -293,9 +302,13 @@ module DecodeIssueUnitL7 #(
   // Route the instruction (set val/rdy for pipes) based on uop
   //----------------------------------------------------------------------
 
+  logic route_val;
+  assign route_val = F_reg.val & !stall_pending & decoder_val & !should_squash &
+                     ( !decoder_serialize | drained );
+
   InstRouter #(p_num_pipes, p_pipe_subsets) inst_router (
     .uop   (decoder_uop),
-    .val   (F_reg.val & !stall_pending & decoder_val & !should_squash & ( !decoder_serialize | drained )),
+    .val   (route_val),
     .Ex    (Ex),
     .xfer  (X_xfer)
   );
@@ -307,6 +320,56 @@ module DecodeIssueUnitL7 #(
                  ((X_xfer & !stall_pending & decoder_val) | 
                  should_squash                           |
                  (!F_reg.val));
+
+  //----------------------------------------------------------------------
+  // Performance
+  //----------------------------------------------------------------------
+  // Recovery lasts from a squash until the first instruction on the new
+  // path reaches decode. A word that does not decode can only be on the
+  // wrong path, since fetch runs ahead of a taken branch until it commits
+
+  logic recovering;
+
+  always_ff @( posedge clk ) begin
+    if( rst )
+      recovering <= 1'b0;
+    else if( squash_sub.val )
+      recovering <= 1'b1;
+    else if( F_reg.val )
+      recovering <= 1'b0;
+  end
+
+  always_comb begin
+    if( X_xfer )
+      perf_slot = SLOT_ISSUE;
+    else if( squash_sub.val | ( recovering & !F_reg.val ) )
+      perf_slot = SLOT_RECOVERY;
+    else if( serial_in_flight | ( serial_in_decode & !drained ) )
+      perf_slot = SLOT_SERIAL;
+    else if( !F_reg.val )
+      perf_slot = SLOT_FETCH;
+    else if( !decoder_val )
+      perf_slot = SLOT_RECOVERY;
+    else if( lookup_pending[0] | lookup_pending[1] )
+      perf_slot = SLOT_OPERAND;
+    else if( decoder_wen & ( decoder_waddr != 0 ) & !alloc_rdy )
+      perf_slot = SLOT_PREG;
+    else if( decoder_store & !sq.alloc_rdy )
+      perf_slot = SLOT_SQ;
+    else
+      perf_slot = SLOT_PIPE;
+  end
+
+`ifndef SYNTHESIS
+  always_ff @( posedge clk ) begin
+    if( !rst ) begin
+      assert( ( perf_slot != SLOT_FETCH ) | F.rdy | debug_stall )
+        else $error( "DecodeIssueUnitL7: fetch bubble while decode was not ready" );
+      assert( ( perf_slot != SLOT_PIPE ) | route_val )
+        else $error( "DecodeIssueUnitL7: pipe stall for an instruction that was not routed" );
+    end
+  end
+`endif
 
   //----------------------------------------------------------------------
   // Pass remaining signals to pipes

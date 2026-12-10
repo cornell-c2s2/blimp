@@ -204,9 +204,48 @@ module BlimpV10_sim;
     end
   end
 
+  // Hardware counters over the same region, checked against the counts
+  // above where both measure the same event
+  longint hw_start[PERF_NUM_COUNTERS], hw[PERF_NUM_COUNTERS];
+
+  function automatic real pct( longint n );
+    return 100.0 * real'(n) / real'(hw[PERF_CYCLE]);
+  endfunction
+
+  function automatic longint slot( perf_slot_t s );
+    return hw[PERF_SLOT_BASE + int'(s)];
+  endfunction
+
   // verilator lint_off BLKSEQ
   always @( posedge clk ) begin
     #2;
+    if( !stats_en_prev & stats_en )
+      for( int i = 0; i < PERF_NUM_COUNTERS; i++ )
+        hw_start[i] = longint'(dut.perf_counters.count[i]);
+
+    if( stats_en_prev & !stats_en ) begin
+      for( int i = 0; i < PERF_NUM_COUNTERS; i++ )
+        hw[i] = longint'(dut.perf_counters.count[i]) - hw_start[i];
+
+      assert( hw[PERF_CYCLE]         == n_cycles    ) else $error( "perf: cycle count mismatch" );
+      assert( hw[PERF_INSTRET]       == n_commit    ) else $error( "perf: instret mismatch" );
+      assert( hw[PERF_BRANCH_SQUASH] == n_sq_branch ) else $error( "perf: branch squash mismatch" );
+      assert( hw[PERF_TRAP_SQUASH]   == n_sq_trap   ) else $error( "perf: trap squash mismatch" );
+
+      $display( "[perf] retiring=%.1f%% bad_spec=%.1f%% frontend=%.1f%% backend=%.1f%%",
+                pct( hw[PERF_INSTRET] ),
+                pct( slot( SLOT_ISSUE ) - hw[PERF_INSTRET] + slot( SLOT_RECOVERY ) ),
+                pct( slot( SLOT_FETCH ) ),
+                pct( slot( SLOT_SERIAL ) + slot( SLOT_OPERAND ) + slot( SLOT_PREG ) +
+                     slot( SLOT_SQ ) + slot( SLOT_PIPE ) ) );
+      $display( "[perf] slots issue=%0d recovery=%0d fetch=%0d serial=%0d operand=%0d preg=%0d sq=%0d pipe=%0d",
+                slot( SLOT_ISSUE ), slot( SLOT_RECOVERY ), slot( SLOT_FETCH ), slot( SLOT_SERIAL ),
+                slot( SLOT_OPERAND ), slot( SLOT_PREG ), slot( SLOT_SQ ), slot( SLOT_PIPE ) );
+      $display( "[perf] mem_stall=%0d loads=%0d avg_load_latency=%.2f completes=%0d",
+                hw[PERF_MEM_STALL], hw[PERF_LOAD_REQ],
+                real'(hw[PERF_LOAD_WAIT]) / real'(hw[PERF_LOAD_REQ]), hw[PERF_COMPLETE] );
+    end
+
     if( stats_en_prev & !stats_en ) begin  // kernel just ended
       $display( "[stats] cycles=%0d commits=%0d IPC=%.3f",
                 n_cycles, n_commit, real'(n_commit)/n_cycles );
