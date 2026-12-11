@@ -87,6 +87,7 @@ module InstRouterUnit #(
       if( in_subset(p_isa_subset, OP_ECALL_VEC  ) ) val_uop |= ( uop == OP_ECALL   );
       if( in_subset(p_isa_subset, OP_EBREAK_VEC ) ) val_uop |= ( uop == OP_EBREAK  );
       if( in_subset(p_isa_subset, OP_MRET_VEC   ) ) val_uop |= ( uop == OP_MRET    );
+      if( in_subset(p_isa_subset, OP_INTR_VEC   ) ) val_uop |= ( uop == OP_INTR    );
     end
   endgenerate
 

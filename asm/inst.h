@@ -199,12 +199,12 @@ const inst_spec_t inst_specs[] = {
     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     // CSR
     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-    { CSRRW, "csrrw  rd, csr, rs1", 0x00001073, 0x0000707F },
-    { CSRRS, "csrrs  rd, csr, rs1", 0x00002073, 0x0000707F },
-    { CSRRC, "csrrc  rd, csr, rs1", 0x00003073, 0x0000707F },
-    { CSRRWI, "csrrwi rd, csr, zimm", 0x00005073, 0x0000707F },
-    { CSRRSI, "csrrsi rd, csr, zimm", 0x00006073, 0x0000707F },
-    { CSRRCI, "csrrci rd, csr, zimm", 0x00007073, 0x0000707F },
+    { CSRRW,  "csrrw   rd, csr, rs1",  0x00001073, 0x0000707F }, 
+    { CSRRS,  "csrrs   rd, csr, rs1",  0x00002073, 0x0000707F }, 
+    { CSRRC,  "csrrc   rd, csr, rs1",  0x00003073, 0x0000707F }, 
+    { CSRRWI, "csrrwi  rd, csr, uimm", 0x00005073, 0x0000707F },
+    { CSRRSI, "csrrsi  rd, csr, uimm", 0x00006073, 0x0000707F },
+    { CSRRCI, "csrrci  rd, csr, uimm", 0x00007073, 0x0000707F },
 };
 
 //------------------------------------------------------------------------

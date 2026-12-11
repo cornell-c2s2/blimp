@@ -14,6 +14,7 @@ import UArch::*;
 
 module InstDecoder (
   input  logic [31:0] inst,
+  input  logic        intr = 1'b0, // Issue an interrupt instead of inst
 
   output logic        val,
   output rv_uop       uop,
@@ -109,7 +110,8 @@ module InstDecoder (
 
   generate
     always_comb begin
-      casez ( inst ) //          uop        jal     raddr0 raddr1 waddr wen imm_sel op1_sel  op2_sel  op3_sel  serialize  store
+      if( intr )          cs( y, OP_INTR,   j_n,    rx,    rx,    rx,   n,  '0,     op1_rf,  op2_rf,  op3_x,   y,         n );
+      else casez ( inst ) //          uop        jal     raddr0 raddr1 waddr wen imm_sel op1_sel  op2_sel  op3_sel  serialize  store
         `RVI_INST_ADD:    cs( y, OP_ADD,    j_n,    rs1,   rs2,   rd,   y,  '0,     op1_rf,  op2_rf,  op3_x,   n,         n );
         `RVI_INST_FADD_S: cs( y, OP_FADD_S, j_n,    rs1,   rs2,   rd,   y,  '0,     op1_rf,  op2_rf,  op3_x,   n,         n );
         `RVI_INST_FSUB_S: cs( y, OP_FSUB_S, j_n,    rs1,   rs2,   rd,   y,  '0,     op1_rf,  op2_rf,  op3_x,   n,         n );

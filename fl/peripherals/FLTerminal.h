@@ -15,7 +15,9 @@ class FLTerminal : public FLPeripheral {
 
   std::vector<address_range_t> address_ranges = {
       { 0xF0000000, 0xF0000000, W },  // stdout
-      { 0xF0000004, 0xF0000004, R },  // stdin
+      { 0xF0000004, 0xF0000004, R },  // stdin, waits for input
+      { 0xF000000C, 0xF000000C, R },  // stdin peek, never waits
+      { 0xF0000010, 0xF0000010, W },  // stdin pop
   };
 
   //----------------------------------------------------------------------

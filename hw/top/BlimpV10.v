@@ -2,9 +2,9 @@
 // BlimpV10.v
 //========================================================================
 // A top-level implementation of the Blimp processor with support for
-// RV32IM, CSR instructions, ECALL/EBREAK and MRET, with stores buffered
-// until commit (store queue and completed store buffer) and execute
-// units that can be squashed
+// RV32IM, CSR instructions, ECALL/EBREAK and MRET, and timer and software
+// interrupts, with stores buffered until commit (store queue and completed
+// store buffer) and execute units that can be squashed
 
 `ifndef HW_TOP_BLIMPV10_V
 `define HW_TOP_BLIMPV10_V
@@ -19,6 +19,7 @@
 `include "hw/execute/execute_units_l6/ControlFlowUnitL6.v"
 `include "hw/execute/execute_units_l9/CSR.v"
 `include "hw/csr/CSRFile.v"
+`include "hw/csr/PerfCounters.v"
 `include "hw/squash/SquashUnitL1.v"
 `include "hw/writeback_commit/writeback_commit_unit_variants/WritebackCommitUnitL5.v"
 `include "intf/MemIntf.v"
@@ -31,6 +32,7 @@
 `include "intf/InstTraceNotif.v"
 `include "intf/CSRIntf.v"
 `include "intf/CSRNotif.v"
+`include "intf/IntrNotif.v"
 `include "intf/StoreQueueIntf.v"
 `include "intf/CompletedStoreBufferIntf.v"
 
@@ -66,6 +68,13 @@ module BlimpV10 #(
 
   MemIntf.client data_mem,
   MemIntf.client store_mem,
+
+  //----------------------------------------------------------------------
+  // Interrupts
+  //----------------------------------------------------------------------
+
+  input logic mtip, // Timer
+  input logic msip, // Software
 
   //----------------------------------------------------------------------
   // Instruction Trace
@@ -139,6 +148,12 @@ module BlimpV10 #(
   CSRNotif #(
     .p_seq_num_bits (p_seq_num_bits)
   ) csr_notif();
+
+  IntrNotif intr_notif();
+
+  CSRIntf perf_intf();
+
+  perf_slot_t perf_slot;
 
   logic [4:0] unused_complete_waddr;
   assign unused_complete_waddr = complete_notif.waddr;
@@ -267,7 +282,8 @@ module BlimpV10 #(
                            OP_CSRRCI_VEC |
                            OP_ECALL_VEC  |
                            OP_EBREAK_VEC |
-                           OP_MRET_VEC;
+                           OP_MRET_VEC   |
+                           OP_INTR_VEC;
 
   FetchUnitL3 #(
     .p_max_in_flight (8)
@@ -291,7 +307,7 @@ module BlimpV10 #(
       p_m_subset,    // M-Extension
       p_mem_subset,  // Memory
       p_ctrl_subset, // Control Flow
-      p_csr_subset   // CSR and system instructions
+      p_csr_subset   // CSR and system instructions, interrupts
     })
   ) DIU (
     .F           (f__d_intf),
@@ -301,6 +317,8 @@ module BlimpV10 #(
     .squash_sub  (squash_gnt_notif),
     .commit      (commit_notif),
     .sq          (sq_intf),
+    .intr        (intr_notif),
+    .perf_slot   (perf_slot),
     .debug_stall (debug_stall),
     .clk         (clk),
     .rst         (rst)
@@ -364,13 +382,31 @@ module BlimpV10 #(
   );
 
   // WCU applies CSR writes and trap actions only at commit. CSRFile
-  // redirects ECALL/EBREAK to mtvec and MRET to mepc through squash input 2.
+  // redirects ECALL/EBREAK and interrupts to mtvec, and MRET to mepc,
+  // through squash input 2.
   CSRFile csr_file (
     .csr       (csr_intf),
     .csr_notif (csr_notif),
     .squash    (squash_arb_notif[2]),
+    .perf      (perf_intf),
+    .mtip      (mtip),
+    .msip      (msip),
+    .intr      (intr_notif),
     .clk       (clk),
     .rst       (rst)
+  );
+
+  PerfCounters perf_counters (
+    .slot          (perf_slot),
+    .commit        (commit_notif.val),
+    .complete      (complete_notif.val),
+    .branch_squash (squash_arb_notif[3].val),
+    .trap_squash   (squash_arb_notif[2].val),
+    .load_req      (data_mem.req_val  & data_mem.req_rdy),
+    .load_resp     (data_mem.resp_val & data_mem.resp_rdy),
+    .csr           (perf_intf),
+    .clk           (clk),
+    .rst           (rst)
   );
 
   WritebackCommitUnitL5 #(

@@ -17,7 +17,10 @@ set(APP_SUBDIRS
   demo
   echo
   hello
+  kosbop
+  perf
   sqrt
+  timer
   ubmark
 )
 
@@ -27,7 +30,9 @@ set(APP_SUBDIRS
 
 set(UTIL_FILES
   utils/blimp_exit.cpp
+  utils/blimp_intr.cpp
   utils/blimp_misc.cpp
+  utils/blimp_perf.cpp
   utils/blimp_rand.cpp
   utils/blimp_stats.cpp
   utils/blimp_stdio.cpp
@@ -64,6 +69,13 @@ add_library(UTILS STATIC ${UTIL_FILES})
 set(PROGS "")
 
 foreach(APP_SUBDIR ${APP_SUBDIRS})
+  # Optional settings an app's CMakeLists.txt may give, cleared so they
+  # don't carry over from the previous app
+  set(APP_COMPILE_OPTIONS "")
+  set(APP_COMPILE_DEFINITIONS "")
+  set(APP_INCLUDE_DIRS "")
+  set(APP_NO_NATIVE FALSE)
+
   add_subdirectory(${APP_SUBDIR} "${CMAKE_CURRENT_BINARY_DIR}/${APP_SUBDIR}_cmake")
   add_prefix(SRC_FILES "${APP_SUBDIR}/")
   add_prefix(APP_FILES "${APP_SUBDIR}/")
@@ -98,6 +110,9 @@ foreach(APP_SUBDIR ${APP_SUBDIRS})
     if(NOT APP_BIN STREQUAL "fp")
       target_link_libraries(app-${APP_BIN} PRIVATE UTILS)
     endif()
+    target_compile_options(app-${APP_BIN} PRIVATE ${APP_COMPILE_OPTIONS})
+    target_compile_definitions(app-${APP_BIN} PRIVATE ${APP_COMPILE_DEFINITIONS})
+    target_include_directories(app-${APP_BIN} PRIVATE ${APP_INCLUDE_DIRS})
 
     # Per-target linker options: use the normal linker script for
     # non-FP apps, and the FP linker script for the FP app.
@@ -129,7 +144,9 @@ foreach(APP_SUBDIR ${APP_SUBDIRS})
       ${APP_FILE_REL_PATH}
       ${SRC_FILES}
     PARENT_SCOPE)
-    set(PROGS ${PROGS} ${APP_BIN})
+    if(NOT APP_NO_NATIVE)
+      set(PROGS ${PROGS} ${APP_BIN})
+    endif()
   endforeach(APP_FILE_REL_PATH)
 endforeach(APP_SUBDIR)
 

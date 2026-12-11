@@ -83,5 +83,5 @@ uint32_t FLInst::csr_addr() const
 
 uint32_t FLInst::uimm() const
 {
-  return get_zimm( binary );
+  return get_uimm( binary );
 }

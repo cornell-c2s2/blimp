@@ -55,6 +55,8 @@ module BlimpV10TestHarness #(
 
   logic inst_trace_deq_rdy = 1'b0;
   logic debug               = 1'b0;
+  logic mtip                = 1'b0;   // no timer/software interrupts in rpg
+  logic msip                = 1'b0;
 
   BlimpV10 #(
     .p_opaq_bits     (p_opaq_bits),
