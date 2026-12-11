@@ -5,7 +5,8 @@
 // (including physical register specifiers), forwards CSR operations and
 // exceptions to the CSR file, and buffers stores: speculative stores in
 // a store queue, and committed stores in a completed store buffer that
-// retires them to memory
+// retires them to memory. Commit-time events are kept in a single record
+// rather than in every ROB entry
 
 `ifndef HW_WRITEBACK_WRITEBACKCOMMITUNITVARIANTS_WRITEBACKCOMMITUNITL5_V
 `define HW_WRITEBACK_WRITEBACKCOMMITUNITVARIANTS_WRITEBACKCOMMITUNITL5_V
@@ -133,6 +134,8 @@ module WritebackCommitUnitL5 #(
     end
   endgenerate
 
+  logic  Ex_gnt [p_num_pipes-1:0];
+
   logic Ex_redirect [p_num_pipes-1:0];
   logic [31:0] Ex_redirect_target [p_num_pipes-1:0];
   logic Ex_redirect_sel;
@@ -151,8 +154,6 @@ module WritebackCommitUnitL5 #(
       end
     end
   end
-
-  logic  Ex_gnt [p_num_pipes-1:0];
 
   CommitNotif #(
     .p_seq_num_bits   (p_seq_num_bits),
@@ -309,14 +310,6 @@ module WritebackCommitUnitL5 #(
     logic                        wen;
     logic [p_phys_addr_bits-1:0] ppreg;
     logic [p_phys_addr_bits-1:0] preg;
-    logic                        redirect;
-    logic                 [31:0] redirect_target;
-    logic                  [2:0] csr_cmd;
-    logic                 [11:0] csr_addr;
-    logic                 [31:0] csr_wdata;
-    logic                        exc_val;
-    logic                  [4:0] exc_cause;
-    logic                 [31:0] exc_tval;
   } X_input;
 
   X_input X_reg;
@@ -332,15 +325,7 @@ module WritebackCommitUnitL5 #(
         wdata: '0, 
         wen: 1'b0,
         ppreg: '0,
-        preg: '0,
-        redirect: 1'b0,
-        redirect_target: '0,
-        csr_cmd: '0,
-        csr_addr: '0,
-        csr_wdata: '0,
-        exc_val: 1'b0,
-        exc_cause: '0,
-        exc_tval:  '0
+        preg: '0
       };
     else
       X_reg <= X_reg_next;
@@ -356,34 +341,18 @@ module WritebackCommitUnitL5 #(
         wdata:   Ex_wdata_sel,
         wen:     Ex_wen_sel,
         ppreg:   Ex_ppreg_sel,
-        preg:    Ex_preg_sel,
-        redirect: Ex_redirect_sel,
-        redirect_target: Ex_redirect_target_sel,
-        csr_cmd:   Ex_csr_cmd_sel,
-        csr_addr:  Ex_csr_addr_sel,
-        csr_wdata: Ex_csr_wdata_sel,
-        exc_val:   Ex_exc_val_sel,
-        exc_cause: Ex_exc_cause_sel,
-        exc_tval:  Ex_exc_tval_sel
+        preg:    Ex_preg_sel
       };
     else
-      X_reg_next = '{ 
-        val: 1'b0, 
+      X_reg_next = '{
+        val: 1'b0,
         pc: '0,
-        seq_num: '0, 
-        waddr: '0, 
-        wdata: '0, 
+        seq_num: '0,
+        waddr: '0,
+        wdata: '0,
         wen: 1'b0,
         ppreg: '0,
-        preg: '0,
-        redirect: 1'b0,
-        redirect_target: '0,
-        csr_cmd: '0,
-        csr_addr: '0,
-        csr_wdata: '0,
-        exc_val: 1'b0,
-        exc_cause: '0,
-        exc_tval:  '0
+        preg: '0
       };
   end
 
@@ -405,14 +374,6 @@ module WritebackCommitUnitL5 #(
     logic                        wen;
     logic [p_phys_addr_bits-1:0] ppreg;
     logic [p_phys_addr_bits-1:0] preg;
-    logic                        redirect;
-    logic                 [31:0] redirect_target;
-    logic                  [2:0] csr_cmd;
-    logic                 [11:0] csr_addr;
-    logic                 [31:0] csr_wdata;
-    logic                        exc_val;
-    logic                  [4:0] exc_cause;
-    logic                 [31:0] exc_tval;
   } t_rob_msg;
 
   t_rob_msg rob_input, rob_output;
@@ -423,14 +384,6 @@ module WritebackCommitUnitL5 #(
   assign rob_input.wen     = ( X_reg.waddr == '0 ) ? 0 : X_reg.wen;
   assign rob_input.ppreg   = X_reg.ppreg;
   assign rob_input.preg    = X_reg.preg;
-  assign rob_input.redirect = X_reg.redirect;
-  assign rob_input.redirect_target = X_reg.redirect_target;
-  assign rob_input.csr_cmd   = X_reg.csr_cmd;
-  assign rob_input.csr_addr  = X_reg.csr_addr;
-  assign rob_input.csr_wdata = X_reg.csr_wdata;
-  assign rob_input.exc_val   = X_reg.exc_val;
-  assign rob_input.exc_cause = X_reg.exc_cause;
-  assign rob_input.exc_tval = X_reg.exc_tval;
 
   localparam p_rob_depth = 2 ** p_seq_num_bits;
 
@@ -463,6 +416,70 @@ module WritebackCommitUnitL5 #(
     .clr_mask (rob_clr_mask),
     .*
   );
+
+  //----------------------------------------------------------------------
+  // Commit Event Record
+  //----------------------------------------------------------------------
+  // Holds the event (exception, CSR command, redirect) of the oldest
+  // in-flight instruction that has one; a younger event is squashed at
+  // its commit. Loaded alongside X_reg
+  //
+  // An event that doesn't squash at commit (a CSR write, set or clear) must
+  // come from a serializing instruction, or a younger event could be lost
+
+  typedef struct packed {
+    logic                      val;
+    logic [p_seq_num_bits-1:0] seq_num;
+    logic                [2:0] csr_cmd;
+    logic               [11:0] csr_addr;
+    logic               [31:0] csr_wdata;
+    logic                      exc_val;
+    logic                [4:0] exc_cause;
+    logic               [31:0] exc_tval;
+    logic                      redirect;
+    logic               [31:0] redirect_target;
+  } t_event;
+
+  t_event event_rec;
+
+  logic Ex_has_event;
+  logic event_hit; // Record belongs to the ROB head
+  logic event_clear;
+  logic event_load;
+
+  assign Ex_has_event = Ex_exc_val_sel | Ex_redirect_sel |
+                        ( Ex_csr_cmd_sel != CSR_CMD_NONE );
+
+  assign event_hit   = event_rec.val & ( event_rec.seq_num == rob.deq_ptr );
+
+  assign event_clear = event_rec.val &
+                       ( ( commit.val & event_hit ) |
+                         ( squash.val & seq_age.is_older( squash.seq_num,
+                                                          event_rec.seq_num ) ) );
+
+  assign event_load  = Ex_val_sel & !Ex_squashed & Ex_has_event &
+                       ( !event_rec.val | event_clear |
+                         seq_age.is_older( Ex_seq_num_sel, event_rec.seq_num ) );
+
+  always_ff @( posedge clk ) begin
+    if( rst )
+      event_rec <= '0;
+    else if( event_load )
+      event_rec <= '{
+        val:             1'b1,
+        seq_num:         Ex_seq_num_sel,
+        csr_cmd:         Ex_csr_cmd_sel,
+        csr_addr:        Ex_csr_addr_sel,
+        csr_wdata:       Ex_csr_wdata_sel,
+        exc_val:         Ex_exc_val_sel,
+        exc_cause:       Ex_exc_cause_sel,
+        exc_tval:        Ex_exc_tval_sel,
+        redirect:        Ex_redirect_sel,
+        redirect_target: Ex_redirect_target_sel
+      };
+    else if( event_clear )
+      event_rec.val <= 1'b0;
+  end
 
   //----------------------------------------------------------------------
   // Store Queue and Completed Store Buffer
@@ -521,11 +538,13 @@ module WritebackCommitUnitL5 #(
   // combinational loop with commit_ok
 
   logic head_is_store;
+  logic commit_exc;
 
   assign head_is_store = sq_deq_val & ( sq_deq_seq_num == rob.deq_ptr );
   assign commit_ok     = rob_deq_rdy & ( !head_is_store | csb_push_rdy );
   assign sq_deq_rdy    = commit_ok & head_is_store;
-  assign csb_push_val  = sq_deq_rdy & !rob_output.exc_val;
+  assign commit_exc    = event_hit & event_rec.exc_val;
+  assign csb_push_val  = sq_deq_rdy & !commit_exc;
 
   assign commit.val     = commit_ok;
   assign commit.seq_num = rob_deq_idx;
@@ -533,26 +552,28 @@ module WritebackCommitUnitL5 #(
   assign commit.pc    = rob_output.pc;
   assign commit.waddr = rob_output.waddr;
   assign commit.wdata = rob_output.wdata;
-  assign commit.wen   = rob_output.wen & !rob_output.exc_val;
+  assign commit.wen   = rob_output.wen & !commit_exc;
   assign commit.ppreg = rob_output.ppreg;
   assign commit.preg  = rob_output.preg;
 
-  assign branch_squash.val = commit.val & !rob_output.exc_val & rob_output.redirect;
-  assign branch_squash.target = rob_output.redirect_target;
+  assign branch_squash.val     = commit.val & event_hit & !event_rec.exc_val &
+                                 event_rec.redirect;
+  assign branch_squash.target  = event_rec.redirect_target;
   assign branch_squash.seq_num = commit.seq_num;
 
   //----------------------------------------------------------------------
   // Commit-time action, applied to the CSR file
   //----------------------------------------------------------------------
 
-  assign csr_notif.val       = commit.val & ( rob_output.exc_val |
-                                              ( rob_output.csr_cmd != CSR_CMD_NONE ) );
-  assign csr_notif.cmd       = rob_output.csr_cmd;
-  assign csr_notif.addr      = rob_output.csr_addr;
-  assign csr_notif.wdata     = rob_output.csr_wdata;
-  assign csr_notif.exc_val   = rob_output.exc_val;
-  assign csr_notif.exc_cause = rob_output.exc_cause;
-  assign csr_notif.tval      = rob_output.exc_tval;
+  assign csr_notif.val       = commit.val & event_hit &
+                               ( event_rec.exc_val |
+                                 ( event_rec.csr_cmd != CSR_CMD_NONE ) );
+  assign csr_notif.cmd       = event_rec.csr_cmd;
+  assign csr_notif.addr      = event_rec.csr_addr;
+  assign csr_notif.wdata     = event_rec.csr_wdata;
+  assign csr_notif.exc_val   = event_rec.exc_val;
+  assign csr_notif.exc_cause = event_rec.exc_cause;
+  assign csr_notif.tval      = event_rec.exc_tval;
   assign csr_notif.pc        = rob_output.pc;
   assign csr_notif.seq_num   = commit.seq_num;
 

@@ -2,8 +2,8 @@
 // DecodeIssueUnitL7.v
 //========================================================================
 // An in-order, single-issue decoder with register renaming, barriers
-// around CSR and trap instructions, and store queue allocation for
-// stores
+// around CSR and trap instructions, store queue allocation for stores,
+// and interrupts
 
 `ifndef HW_DECODEISSUE_DECODEISSUEUNITVARIANTS_DECODEISSUEUNITL7_V
 `define HW_DECODEISSUE_DECODEISSUEUNITVARIANTS_DECODEISSUEUNITL7_V
@@ -13,6 +13,7 @@
 `endif
 
 `include "defs/ISA.v"
+`include "defs/PerfDefs.v"
 `include "hw/decode_issue/InstDecoder.v"
 `include "hw/decode_issue/ImmGen.v"
 `include "hw/decode_issue/InstRouter.v"
@@ -22,10 +23,12 @@
 `include "intf/F__DIntf.v"
 `include "intf/D__XIntf.v"
 `include "intf/CompleteNotif.v"
+`include "intf/IntrNotif.v"
 `include "intf/SquashNotif.v"
 `include "intf/StoreQueueIntf.v"
 
 import ISA::*;
+import PerfDefs::*;
 
 module DecodeIssueUnitL7 #(
   parameter p_num_pipes                                = 1,
@@ -72,6 +75,20 @@ module DecodeIssueUnitL7 #(
   //----------------------------------------------------------------------
 
   StoreQueueIntf.D_intf sq,
+
+  //----------------------------------------------------------------------
+  // Interrupt Notification
+  //----------------------------------------------------------------------
+  // A pending interrupt issues in place of the instruction in decode
+
+  IntrNotif.sub intr,
+
+  //----------------------------------------------------------------------
+  // Performance
+  //----------------------------------------------------------------------
+  // Where this cycle's issue slot went
+
+  output perf_slot_t perf_slot,
 
   input logic debug_stall
 );
@@ -138,6 +155,7 @@ module DecodeIssueUnitL7 #(
   InstDecoder decoder (
     .val       (decoder_val),
     .inst      (F_reg.inst),
+    .intr      (intr.val),
     .uop       (decoder_uop),
     .raddr0    (decoder_raddr0),
     .raddr1    (decoder_raddr1),
@@ -284,9 +302,13 @@ module DecodeIssueUnitL7 #(
   // Route the instruction (set val/rdy for pipes) based on uop
   //----------------------------------------------------------------------
 
+  logic route_val;
+  assign route_val = F_reg.val & !stall_pending & decoder_val & !should_squash &
+                     ( !decoder_serialize | drained );
+
   InstRouter #(p_num_pipes, p_pipe_subsets) inst_router (
     .uop   (decoder_uop),
-    .val   (F_reg.val & !stall_pending & decoder_val & !should_squash & ( !decoder_serialize | drained )),
+    .val   (route_val),
     .Ex    (Ex),
     .xfer  (X_xfer)
   );
@@ -300,13 +322,65 @@ module DecodeIssueUnitL7 #(
                  (!F_reg.val));
 
   //----------------------------------------------------------------------
+  // Performance
+  //----------------------------------------------------------------------
+  // Recovery lasts from a squash until the first instruction on the new
+  // path reaches decode. A word that does not decode can only be on the
+  // wrong path, since fetch runs ahead of a taken branch until it commits
+
+  logic recovering;
+
+  always_ff @( posedge clk ) begin
+    if( rst )
+      recovering <= 1'b0;
+    else if( squash_sub.val )
+      recovering <= 1'b1;
+    else if( F_reg.val )
+      recovering <= 1'b0;
+  end
+
+  always_comb begin
+    if( X_xfer )
+      perf_slot = SLOT_ISSUE;
+    else if( squash_sub.val | ( recovering & !F_reg.val ) )
+      perf_slot = SLOT_RECOVERY;
+    else if( serial_in_flight | ( serial_in_decode & !drained ) )
+      perf_slot = SLOT_SERIAL;
+    else if( !F_reg.val )
+      perf_slot = SLOT_FETCH;
+    else if( !decoder_val )
+      perf_slot = SLOT_RECOVERY;
+    else if( lookup_pending[0] | lookup_pending[1] )
+      perf_slot = SLOT_OPERAND;
+    else if( decoder_wen & ( decoder_waddr != 0 ) & !alloc_rdy )
+      perf_slot = SLOT_PREG;
+    else if( decoder_store & !sq.alloc_rdy )
+      perf_slot = SLOT_SQ;
+    else
+      perf_slot = SLOT_PIPE;
+  end
+
+`ifndef SYNTHESIS
+  always_ff @( posedge clk ) begin
+    if( !rst ) begin
+      assert( ( perf_slot != SLOT_FETCH ) | F.rdy | debug_stall )
+        else $error( "DecodeIssueUnitL7: fetch bubble while decode was not ready" );
+      assert( ( perf_slot != SLOT_PIPE ) | route_val )
+        else $error( "DecodeIssueUnitL7: pipe stall for an instruction that was not routed" );
+    end
+  end
+`endif
+
+  //----------------------------------------------------------------------
   // Pass remaining signals to pipes
   //----------------------------------------------------------------------
   
   logic [31:0] op1, op2;
 
   always_comb begin
-    if( decoder_op1_sel )
+    if( intr.val )
+      op1 = {27'b0,intr.cause};
+    else if( decoder_op1_sel )
       op1 = {27'b0,F_reg.inst[19:15]};
     else
       op1 = rdata0;
@@ -359,7 +433,8 @@ module DecodeIssueUnitL7 #(
   );
     // Trace on issue: F.rdy stays low while a CSR is in decode
     if( X_xfer )
-      trace = $sformatf("%x: %-30s", F_reg.seq_num, disassemble(F_reg.inst, F_reg.pc) );
+      trace = $sformatf("%x: %-30s", F_reg.seq_num,
+                        intr.val ? "interrupt" : disassemble(F_reg.inst, F_reg.pc) );
     else
       trace = {(32 + ceil_div_4( p_seq_num_bits )){" "}};
   endfunction
