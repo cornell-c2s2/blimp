@@ -216,8 +216,8 @@ typedef enum logic [2:0]{
       // handle special cases
       case (f_type)
         NEG: result <= 32'h7FC0_0000; // default QNAN
-        QNAN: result <= fnum; // preserve qnan
-        SNAN: result <= {QNAN_ID, fnum[21:0]}; // snan -> qnan // flags?
+        QNAN: result <= 32'h7FC0_0000; // preserve qnan
+        SNAN: result <= 32'h7FC0_0000; // snan -> qnan 
         INF: result <= INFINITY;
         ZERO: result <= fnum; // +- 0
         default: result <= 'x; 
