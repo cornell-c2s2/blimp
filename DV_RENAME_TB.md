@@ -1,11 +1,13 @@
 # `dv/rename-tb`: rename-stage testbench and random programs for BLIMP
 
-This branch adds two pieces of verification for BLIMP:
+This branch adds three pieces of verification for BLIMP:
 
 1. **A microarchitectural testbench for register renaming** (`RenameTable`), in
    `hw/decode_issue/test/rename/`.
 2. **An architectural random-program test for the full core** (BlimpV10 against
    the ISS), in `tools/rpg/` and `hw/top/test/`.
+3. **A full-core rename check**: the testbench from (1) watches the rename table
+   inside BlimpV10, every cycle, while the random programs from (2) run.
 
 It branched from `dv/iss` and has since merged `dv/iss` again, which brought in
 `rtl/exception-handler` (late commit, traps, CSRs, store queue). Every result
@@ -33,13 +35,19 @@ The two overlap but catch different bugs. A rename bug can pass every random
 program and still fail the unit testbench, and a bug in another block (the ROB,
 an execute unit) can only show up in the full-core test.
 
-| | Architectural (rpg) | Microarchitectural (Rename TB) |
-|---|---|---|
-| What is tested | the whole BlimpV10 core | `RenameTable` on its own |
-| Reference | ISS (`fl/`), stepped in lockstep | a SystemVerilog model of the rename table |
-| Stimulus | random RV32IM programs | instruction streams driven straight onto the rename ports |
-| What is checked | each retired instruction: PC, register written, value written | every cycle: maps, free list, pending bits, recovery, stalls |
-| Build | BLIMP CMake (VCS) | its own VCS Makefile |
+Microarchitectural checks can also run on the **full core**: monitors inside the
+core watch a block's internal state while real programs run. That is what the
+full-core rename check does. It catches what neither of the others can alone: a
+rename bug that only happens with real pipeline timing, and that a program's
+results don't reveal (or reveal only much later).
+
+| | Architectural (rpg) | Microarchitectural, unit (Rename TB) | Microarchitectural, full core (rename check) |
+|---|---|---|---|
+| What is tested | the whole BlimpV10 core | `RenameTable` on its own | `RenameTable` inside BlimpV10 |
+| Reference | ISS (`fl/`), stepped in lockstep | a SystemVerilog model of the rename table | the same rename model |
+| Stimulus | random RV32IM programs | instruction streams driven straight onto the rename ports | the same random programs as the rpg |
+| What is checked | each retired instruction: PC, register written, value written | every cycle: maps, free list, pending bits, recovery, stalls | the same per-cycle checks |
+| Build | BLIMP CMake (VCS) | its own VCS Makefile | part of the rpg test (BLIMP CMake, VCS) |
 
 ## What is on the branch
 
@@ -56,6 +64,7 @@ an execute unit) can only show up in the full-core test.
 | `aa11ce5` | rpg: BlimpV10 test harness, lockstep test top, generator and batch runner |
 | `da80630` | rpg: commit-trace coverage (`rpg_coverage.py`), coverage plan, README |
 | merge | `dv/iss` into `dv/rename-tb` (late commit, traps, CSRs, store queue) |
+| next commit | Full-core rename check in the rpg test; `BLIMP_LINT` CMake switch for VCS-only builds; `run_rpg.sh` defaults to the VCS build |
 
 ### Fixes in the merge commit
 
@@ -191,18 +200,22 @@ ISS.
 ```bash
 module load synopsys/synopsys-vcs
 source /opt/rh/gcc-toolset-13/enable
-cmake -S . -B build -DCMAKE_Verilog_COMPILER_ID=VCS
+cmake -S . -B build -DCMAKE_Verilog_COMPILER_ID=VCS -DBLIMP_LINT=OFF
 make -C build -j16 BlimpV10_rpg_test
 build/BlimpV10_rpg_test +test-suite=1 +prog=tools/rpg/selftest_mismatch.txt
-RPG_SIM=build/BlimpV10_rpg_test RPG_OUT=rpg_out tools/rpg/run_rpg.sh 1 40 --length 300 --pool 4 --sram-pct 20 --loop-pct 10
+RPG_OUT=rpg_out tools/rpg/run_rpg.sh 1 40 --length 300 --pool 4 --sram-pct 20 --loop-pct 10
 tools/rpg/rpg_coverage.py rpg_out
 ```
 
 Run these from the repository root. What to expect:
 
 - The self-test must print `FIRST MISMATCH at retirement 2 (fields: wdata)`.
-- The batch must end with `runs passed 80, failed 0`.
-- `RPG_SIM` is needed because `run_rpg.sh` still defaults to `build-vl/`.
+- The batch must end with `runs passed 80, failed 0`. Each run also has to pass
+  the full-core rename check (next section).
+- `-DBLIMP_LINT=OFF` skips BLIMP's Verilator lint step, so the build uses only
+  VCS. Without it, CMake needs `verilator_bin` on PATH.
+- Each run prints about 10,000 assertion errors from the suite that is not
+  selected (see Known limits). They do not affect pass or fail.
 
 To run one program:
 
@@ -211,6 +224,58 @@ tools/rpg/blimp_rpg.py --seed 7 --length 300 --pool 4 --out p.txt
 build/BlimpV10_rpg_test +test-suite=1 +prog=p.txt +trace_out=t.txt
 ```
 
+## Full-core microarchitectural: rename check inside BlimpV10
+
+Locations: `hw/decode_issue/test/rename/test_sv/core/rename_core_checker.sv`
+and the wiring in `hw/top/test/BlimpV10_test/BlimpV10_rpg_test.v`.
+
+**What it does.** While each rpg program runs, the rename testbench's monitor,
+scoreboard, model and coverage watch `DIU.rename_table` inside BlimpV10 every
+cycle. The classes are the unit testbench's, unchanged: they only consume
+monitor transactions, so the only new code is what feeds `rename_if` from the
+core. Every per-cycle check from the unit testbench applies: free list, rename
+map, pending bits and architectural map against the model; no leaked registers
+and no double frees; the rename map equals the architectural map after every
+flush; renames stall only on an empty free list; lookups return the youngest
+writer; writebacks and commits match in-flight instructions, in order. Any error
+fails the run, even if every retirement matched the ISS.
+
+**How the core is mapped onto `rename_if`.**
+
+- **Rename attempt:** decode holds a valid instruction that is not being
+  squashed, and it either issues (`X_xfer`) or is held only because no physical
+  register is free. Instructions without a destination count as an x0 rename
+  (the decoder gives them `waddr` 0), so their source lookups are checked too.
+- **Writeback, commit:** `complete_notif` and `commit_notif` in BlimpV10.
+- **Flush:** `recover` on the rename table. Squash input 2 (CSRFile: traps,
+  `mret`, interrupts) counts as a trap; anything else counts as a branch or
+  jump redirect.
+- **State:** `free_list`, `rename_table[a]` and `art.architectural_rename_table`.
+
+`+no_rename_check` turns it off.
+
+**Testing the check.** Two bugs were injected into `RenameTable.v`, one at a
+time, and the RTL was restored afterwards. Both were caught within a few cycles,
+with the register named:
+
+| Injected bug | First error |
+|---|---|
+| commit frees the new register instead of the old one | cycle 6: "P32 is free but the architectural map maps x30 to it" |
+| flush recovery keeps pending bits | the cycle after the flush: "after flush: x12 still pending" |
+
+**Results** (40 programs × 2 suites, 2026-12-18): 80 of 80 pass, 59.4 million
+rename checks, 0 errors. Rename coverage per suite:
+
+| Suite | free list | rename | RAW | flush |
+|---|---|---|---|---|
+| 36 registers | 100% | 80.6% | 100% | 70.8% |
+| 33 registers | 85.0% | 81.5% | 83.3% | 72.9% |
+
+The gaps are mostly in bins the generator does not aim at yet: every
+architectural register as a destination (the default pool uses 4 registers),
+and flushes with many younger writers. Raising `--pool` and the branch weight
+should close most of them.
+
 ## Known limits and open items
 
 1. **BlimpV10 does not drive the full architectural trace.** With `+full_arch`,
@@ -218,28 +283,32 @@ build/BlimpV10_rpg_test +test-suite=1 +prog=p.txt +trace_out=t.txt
    expanded trace (trap, cause, redirect, CSR action, and write enable in that
    payload) is all zeros. Until V10 drives it, traps and redirects are checked
    only through retirement order and PC.
-2. **BLIMP's CMake needs Verilator even for VCS builds.** `cmake/vlint.cmake` adds
-   a Verilator lint step to every test target and stops configuring if it cannot
-   find `verilator_bin`. A switch to turn lint off would allow a VCS-only build.
+2. **VCS-only builds need `-DBLIMP_LINT=OFF`.** By default, `cmake/vlint.cmake`
+   adds a Verilator lint step to every test target and stops configuring if it
+   cannot find `verilator_bin`. The switch is new on this branch and defaults to
+   `ON`, so other builds behave as before.
 3. **Stores are checked indirectly**, through later loads and the end-of-test
    signature, not when they reach memory. A memory-port monitor is the next step.
 4. **Divide overflow is rarely generated.** It is the one missing coverage bin. A
    knob that seeds registers with `0x80000000` and `-1` before div/rem would fix it.
 5. **Older tops do not build.** BlimpV8, V9 and V9_csr no longer build after the
    exception-handler merge. Only BlimpV10 does. Fixing them is up to the RTL owners.
-6. **Some notes in the folder READMEs are older than the merge.** In particular,
-   `tools/rpg/README.md`, `tools/rpg/DESIGN.md` and `run_rpg.sh` say BlimpV10 only
-   builds with Verilator; it now builds and passes with VCS. This file supersedes
-   them where they disagree.
+6. **The suite that is not selected is never reset.** Both rpg suites are in
+   one binary and `+test-suite=` runs only one of them. The other core runs
+   without a reset, and its RTL assertions print about 10,000 errors per run.
+   This predates the rename check, and pass or fail does not depend on it.
+7. **Some notes in the folder READMEs are older than the merge.** In particular,
+   `tools/rpg/README.md` and `tools/rpg/DESIGN.md` say BlimpV10 only builds with
+   Verilator; it now builds and passes with VCS. This file supersedes them where
+   they disagree.
 
 ## Next steps
 
-- Connect the rename model, scoreboard and coverage to the full core through a
-  monitor inside BlimpV10, so random programs also get the per-cycle rename checks
-  (see "Reuse in a full-core environment" in the rename README).
+- Add full-core monitors for the ROB and the store queue, the same way as the
+  rename check.
+- Close the rename coverage gaps in the full core with rpg knob mixes (larger
+  register pool, more branches).
 - Have BlimpV10 drive the full architectural trace, then make `+full_arch` the default.
-- Add a CMake option to skip Verilator lint, and make `run_rpg.sh` default to the
-  VCS build.
 - Add directed full-core tests for interactions the unit testbench cannot see:
   writeback from a squashed slow instruction after a flush, ROB preg/ppreg at
   commit, and an empty free list together with a full ROB.

@@ -11,19 +11,19 @@
 package rename_pkg;
 
   // Components
-  `include "components/rename_txn.svh"
-  `include "components/rename_model.svh"
-  `include "components/rename_generator.svh"
-  `include "components/rename_driver.svh"
-  `include "components/rename_monitor.svh"
-  `include "components/rename_scoreboard.svh"
-  `include "components/rename_coverage.svh"
-  `include "components/rename_env.svh"
+  `include "hw/decode_issue/test/rename/test_sv/components/rename_txn.svh"
+  `include "hw/decode_issue/test/rename/test_sv/components/rename_model.svh"
+  `include "hw/decode_issue/test/rename/test_sv/components/rename_generator.svh"
+  `include "hw/decode_issue/test/rename/test_sv/components/rename_driver.svh"
+  `include "hw/decode_issue/test/rename/test_sv/components/rename_monitor.svh"
+  `include "hw/decode_issue/test/rename/test_sv/components/rename_scoreboard.svh"
+  `include "hw/decode_issue/test/rename/test_sv/components/rename_coverage.svh"
+  `include "hw/decode_issue/test/rename/test_sv/components/rename_env.svh"
 
   // Tests
-  `include "tests/rename_base_test.svh"
-  `include "tests/rename_random_tests.svh"
-  `include "tests/rename_directed_tests.svh"
+  `include "hw/decode_issue/test/rename/test_sv/tests/rename_base_test.svh"
+  `include "hw/decode_issue/test/rename/test_sv/tests/rename_random_tests.svh"
+  `include "hw/decode_issue/test/rename/test_sv/tests/rename_directed_tests.svh"
 
   // Test factory: +TEST=<name> on the command line picks one.
   function automatic rename_base_test create_test( string name, rename_env env,

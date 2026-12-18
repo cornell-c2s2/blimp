@@ -5,6 +5,20 @@
 #
 # Author: Aidan McNay
 # Date: March 27th, 2025
+#
+# -DBLIMP_LINT=OFF skips Verilator linting entirely (VCS-only builds):
+# vlint() then makes an empty target, so dependent targets still build.
+
+cmake_minimum_required(VERSION 3.19)
+
+option(BLIMP_LINT "Lint Verilog sources with Verilator before building" ON)
+
+if(NOT BLIMP_LINT)
+  function(vlint TARGET)
+    add_custom_target(${TARGET})
+  endfunction()
+  return()
+endif()
 
 find_program(
   VERILATOR_BIN
@@ -21,7 +35,6 @@ set(VLINT_FLAGS
   ${CMAKE_CURRENT_LIST_DIR}/../verilator_waivers.vlt
 )
 
-cmake_minimum_required(VERSION 3.19)
 function(vlint TARGET)
   cmake_parse_arguments(
     VLINT

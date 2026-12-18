@@ -9,6 +9,13 @@
 //   +max_cycles=<n>     optional: timeout (default 2000000)
 //   +full_arch          compare the full arch payload (trap, redirect, CSR);
 //                       BlimpV10 does not drive it yet, see next_dut_trace
+//   +no_rename_check    turn off the per-cycle rename check (below)
+//
+// Rename check: while the program runs, the rename testbench's monitor,
+// scoreboard and coverage (hw/decode_issue/test/rename) watch
+// DIU.rename_table every cycle: free list, both maps, pending bits,
+// renames, stalls, writebacks, commits and flush recovery, against the
+// rename model. Any error fails the run.
 //
 // Program file lines:
 //   asm  <hex addr> <instruction text>
@@ -23,6 +30,13 @@
 // so every instruction before it has been compared.
 
 `include "hw/top/test/BlimpV10TestHarness.v"
+
+// The rename check uses class-based SystemVerilog (mailboxes, covergroups),
+// so it is left out when Verilator processes this file (its lint step).
+`ifndef VERILATOR
+  `define RPG_RENAME_CHECK
+  `include "hw/decode_issue/test/rename/test_sv/core/rename_core_checker.sv"
+`endif
 
 module BlimpV10TestSuite_rpg #(
   parameter p_suite_num     = 0,
@@ -46,6 +60,79 @@ module BlimpV10TestSuite_rpg #(
     .p_mem_send_intv_delay (p_mem_send_intv_delay),
     .p_mem_recv_intv_delay (p_mem_recv_intv_delay)
   ) h();
+
+  //----------------------------------------------------------------------
+  // Rename check: drive the rename testbench's interface from the core
+  //----------------------------------------------------------------------
+  // The monitor reads rename_if exactly as in the unit bench; here the
+  // signals come from DIU.rename_table and the decode stage around it.
+  //
+  //   rename attempt  decode holds a valid, decodable instruction that is
+  //                   not being squashed, and it either issues (X_xfer) or
+  //                   is held only because no physical register is free.
+  //                   Instructions without a destination issue as an x0
+  //                   rename (the decoder gives them waddr 0), so their
+  //                   source lookups are checked too.
+  //   flush cause     squash input 2 (CSRFile: traps, mret, interrupts) is
+  //                   a trap; anything else is a branch/jump redirect.
+
+  bit rename_check    = 1;
+  bit rename_check_en = 0;
+
+`ifdef RPG_RENAME_CHECK
+  rename_if rif( h.clk );
+
+  assign rif.rst = h.rst | !rename_check_en;
+
+  assign rif.alloc_en = h.dut.DIU.F_reg.val & h.dut.DIU.decoder_val &
+                        !h.dut.DIU.should_squash &
+                        ( h.dut.DIU.X_xfer |
+                          ( h.dut.DIU.decoder_wen & ( h.dut.DIU.decoder_waddr != 0 ) &
+                            !h.dut.DIU.rename_table.alloc_rdy ) );
+  assign rif.alloc_areg  = h.dut.DIU.rename_table.alloc_areg;
+  assign rif.alloc_rdy   = h.dut.DIU.rename_table.alloc_rdy;
+  assign rif.alloc_preg  = 6'( h.dut.DIU.rename_table.alloc_preg );
+  assign rif.alloc_ppreg = 6'( h.dut.DIU.rename_table.alloc_ppreg );
+
+  for( genvar s = 0; s < 2; s++ ) begin : g_lookup
+    assign rif.lookup_en[s]      = 1'b1;
+    assign rif.lookup_areg[s]    = h.dut.DIU.rename_table.lookup_areg[s];
+    assign rif.lookup_preg[s]    = 6'( h.dut.DIU.rename_table.lookup_preg[s] );
+    assign rif.lookup_pending[s] = h.dut.DIU.rename_table.lookup_pending[s];
+  end
+
+  assign rif.complete_val  = h.dut.complete_notif.val;
+  assign rif.complete_preg = 6'( h.dut.complete_notif.preg );
+
+  assign rif.commit_val   = h.dut.commit_notif.val;
+  assign rif.commit_wen   = h.dut.commit_notif.wen;
+  assign rif.commit_waddr = h.dut.commit_notif.waddr;
+  assign rif.commit_preg  = 6'( h.dut.commit_notif.preg );
+  assign rif.commit_ppreg = 6'( h.dut.commit_notif.ppreg );
+
+  assign rif.recover       = h.dut.DIU.rename_table.recover;
+  assign rif.recover_cause = h.dut.squash_arb_notif[2].val ? 2'd2 : 2'd1;
+
+  // State probes, as in the unit bench's test_top
+  assign rif.free_vec[0]   = 1'b0;
+  assign rif.rt_preg[0]    = '0;
+  assign rif.rt_pending[0] = 1'b0;
+  assign rif.art_preg[0]   = '0;
+
+  for( genvar p = 1; p < 64; p++ ) begin : g_free
+    if( p < p_num_phys_regs )
+      assign rif.free_vec[p] = h.dut.DIU.rename_table.free_list[p];
+    else
+      assign rif.free_vec[p] = 1'b0;
+  end
+  for( genvar a = 1; a < 32; a++ ) begin : g_maps
+    assign rif.rt_preg[a]    = 6'( h.dut.DIU.rename_table.rename_table[a].preg );
+    assign rif.rt_pending[a] = h.dut.DIU.rename_table.rename_table[a].pending;
+    assign rif.art_preg[a]   = 6'( h.dut.DIU.rename_table.art.architectural_rename_table[a] );
+  end
+
+  rename_core_checker #( .NUM_PREGS( p_num_phys_regs ) ) rename_chk( rif );
+`endif
 
   string       inst_text [logic [31:0]];  // pc -> instruction, for reports
   int unsigned n_asm, n_data;
@@ -188,9 +275,24 @@ module BlimpV10TestSuite_rpg #(
     bit          ok;
     longint      idx = 0;
     arch_trace_t gold, dutt;
+    int unsigned rename_errors = 0;
 
     h.t.test_case_begin( "test_case_rpg" );
     if( !h.t.run_test ) return;
+
+    // The core has just left reset: start the rename check from the
+    // reset state (the monitor's first sample is the next cycle).
+`ifdef RPG_RENAME_CHECK
+    rename_check = !$test$plusargs( "no_rename_check" );
+`else
+    rename_check = 0;
+`endif
+    if( rename_check ) begin
+`ifdef RPG_RENAME_CHECK
+      rename_chk.start();
+`endif
+      rename_check_en = 1;
+    end
 
     if( !$value$plusargs( "prog=%s", prog ) ) begin
       $display( "\n  rpg: pass +prog=<file> (see tools/rpg)" );
@@ -236,6 +338,19 @@ module BlimpV10TestSuite_rpg #(
     end
 
     if( trace_fd != 0 ) $fclose( trace_fd );
+
+`ifdef RPG_RENAME_CHECK
+    if( rename_check ) begin
+      rename_chk.finish( suite_name, rename_errors );
+      rename_check_en = 0;
+      if( rename_errors > 0 ) begin
+        $display( "\n  rpg: rename check FAILED (%0d errors)", rename_errors );
+        h.t.failed = 1;
+        TestEnv::TestStatus::test_fail();
+      end
+    end
+`endif
+
     if( !h.t.failed )
       $display( "\n  rpg: %0d retirements matched the ISS", idx );
     h.t.test_case_end();

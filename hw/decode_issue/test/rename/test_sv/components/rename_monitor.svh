@@ -89,7 +89,8 @@ class rename_monitor;
   task run();
     forever begin
       @( vif.mon_cb );
-      if( vif.mon_cb.rst ) continue;
+      // Skip reset cycles, and also X/Z (before anything drives reset).
+      if( vif.mon_cb.rst !== 1'b0 ) continue;
       sample();
       cycle++;
     end

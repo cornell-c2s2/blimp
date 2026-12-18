@@ -187,6 +187,12 @@ Results (seeds 1 to 3, all tests):
 
 ## Reuse in a full-core environment
 
+**Implemented** as the full-core rename check:
+`test_sv/core/rename_core_checker.sv` runs the monitor, scoreboard and coverage
+below inside `BlimpV10_rpg_test`, fed from BlimpV10's hierarchy (wiring in
+`hw/top/test/BlimpV10_test/BlimpV10_rpg_test.v`). Results are in
+`DV_RENAME_TB.md` at the repo root. The notes below are the design it follows.
+
 `rename_model`, `rename_scoreboard` and `rename_coverage` only consume
 `rename_mon_txn` objects. They never see the stimulus, so they work unchanged
 when BLIMP runs a generated program. To hook them up, write a full-core
