@@ -30,6 +30,7 @@
 `include "intf/CommitNotif.v"
 `include "intf/SquashNotif.v"
 `include "intf/InstTraceNotif.v"
+`include "types/ArchTrace.v"
 `include "intf/CSRIntf.v"
 `include "intf/CSRNotif.v"
 `include "intf/IntrNotif.v"
@@ -162,12 +163,9 @@ module BlimpV10 #(
   // Debug
   //----------------------------------------------------------------------
   
-  typedef struct packed {
-    logic [31:0] pc;
-    logic [4:0]  waddr;
-    logic [31:0] wdata;
-    logic        wen;
-  } trace_msg_t;
+  // The trace queue carries the full architectural trace (types/ArchTrace.v),
+  // which the FL model fills the same way (fl/FLTrace.cpp)
+  typedef arch_trace_t trace_msg_t;
   
   trace_msg_t trace_enq_msg;
   logic       trace_enq_val;
@@ -200,11 +198,31 @@ module BlimpV10 #(
     end
   end
 
-  assign trace_enq_msg.pc    = commit_notif.pc;
-  assign trace_enq_msg.waddr = commit_notif.waddr;
-  assign trace_enq_msg.wdata = commit_notif.wdata;
-  assign trace_enq_msg.wen   = commit_notif.wen;
-  assign trace_enq_val       = commit_notif.val;
+  // commit_notif, csr_notif and squash_arb_notif[2] all come from the ROB
+  // head in the same cycle: WCU drives csr_notif from the commit event
+  // record, and CSRFile drives squash[2] combinationally from csr_notif.
+  //
+  // - wen is masked with waddr != 0: the decoder can set wen for rd = x0,
+  //   but an x0 write is not architectural (FLProc uses rd != 0)
+  // - redirect covers only trap entry and MRET (squash[2]), as in FLProc.
+  //   Commit-time branch/jump redirects (squash[3]) are left out: they are
+  //   mispredict recovery, not architectural state, and the next retired
+  //   PC already checks the target
+  // - an interrupt commits with trap = 0, redirect = 1 and csr_cmd = INTR
+  //   (5); the FL model does not take interrupts
+  assign trace_enq_msg.pc               = commit_notif.pc;
+  assign trace_enq_msg.gen_regs_wen     = commit_notif.wen & ( commit_notif.waddr != 5'd0 );
+  assign trace_enq_msg.gen_regs_waddr   = commit_notif.waddr;
+  assign trace_enq_msg.gen_regs_wdata   = commit_notif.wdata;
+  assign trace_enq_msg.trap             = csr_notif.val & csr_notif.exc_val;
+  assign trace_enq_msg.trap_cause       = csr_notif.exc_cause;
+  assign trace_enq_msg.redirect_valid   = squash_arb_notif[2].val;
+  assign trace_enq_msg.redirect_pc      = squash_arb_notif[2].target;
+  assign trace_enq_msg.csr_action_valid = csr_notif.val;
+  assign trace_enq_msg.csr_cmd          = csr_notif.cmd;
+  assign trace_enq_msg.csr_addr         = csr_notif.addr;
+  assign trace_enq_msg.csr_wdata        = csr_notif.wdata;
+  assign trace_enq_val                  = commit_notif.val;
 
   assign trace_deq_rdy       = inst_trace_deq_rdy | ~debug;
   
@@ -225,10 +243,11 @@ module BlimpV10 #(
   );
   
   assign inst_trace.pc    = trace_deq_msg.pc;
-  assign inst_trace.waddr = trace_deq_msg.waddr;
-  assign inst_trace.wdata = trace_deq_msg.wdata;
-  assign inst_trace.wen   = trace_deq_msg.wen;
+  assign inst_trace.waddr = trace_deq_msg.gen_regs_waddr;
+  assign inst_trace.wdata = trace_deq_msg.gen_regs_wdata;
+  assign inst_trace.wen   = trace_deq_msg.gen_regs_wen;
   assign inst_trace.val   = trace_deq_val;
+  assign inst_trace.arch  = trace_deq_msg;
 
   //----------------------------------------------------------------------
   // Units
